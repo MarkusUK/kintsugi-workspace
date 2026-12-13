@@ -4,10 +4,12 @@ const path = require('node:path')
 
 // The development executable is shared by Electron apps. Include this application's
 // absolute directory and a distinct Run entry so toggling login affects only Kin.
+// Electron quotes the checkout path itself. Windows login item queries report
+// positional arguments, so use a positional marker instead of a --switch.
 function loginTarget(app, executable) {
   return {
     path: executable,
-    args: [...(app.isPackaged ? [] : [`"${app.getAppPath()}"`]), '--kin-login']
+    args: [...(app.isPackaged ? [] : [app.getAppPath()]), 'kin-login']
   }
 }
 
@@ -22,8 +24,16 @@ function preferences(app, executable = process.execPath) {
   }
 
   function state() {
-    const login = app.getLoginItemSettings(loginTarget(app, executable))
-    return { runInTray, startWithWindows: login.openAtLogin }
+    const target = loginTarget(app, executable)
+    // With a custom Run entry name, Electron can report openAtLogin=false
+    // while the corresponding Windows launch item is present and enabled.
+    const { launchItems } = app.getLoginItemSettings(target)
+    const startWithWindows = launchItems.some(item =>
+      item.scope === 'user' && item.name === 'KintsugiWorkspace' && item.enabled &&
+      path.relative(item.path, target.path) === '' &&
+      item.args.length === target.args.length &&
+      item.args.every((arg, i) => arg === target.args[i]))
+    return { runInTray, startWithWindows }
   }
 
   function saveTray(value) {

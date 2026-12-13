@@ -145,7 +145,7 @@ function openWindow() {
     try { enableTray() }
     catch { trayError = 'The tray icon is unavailable. Closing the window will quit Kin.' }
   }
-  const hidden = !!tray && process.argv.includes('--kin-login') && !initial
+  const hidden = !!tray && process.argv.includes('kin-login') && !initial
   window = new BrowserWindow({
     title: 'Kintsugi', show: !hidden, width: 1460, height: 950, minWidth: 860, minHeight: 600,
     backgroundColor: '#121211', autoHideMenuBar: true,
@@ -250,7 +250,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', (_event, argv, cwd) => {
     const launch = launchOptions(argv, cwd)
-    if (argv.includes('--kin-login') && !launch) return
+    if (argv.includes('kin-login') && !launch) return
     if (!window) { if (launch) initial = launch; return }
     restoreWindow()
     if (launch) send('open', launch)

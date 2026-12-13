@@ -23,7 +23,7 @@ async function smoke() {
   const record=title=>execFileSync(process.execPath,[path.resolve('log/bin/klog.js'),'--agent','codex','--model','test','--title',title,'--summary','- Test **work**\n- <img src=x>'],{cwd:project,env})
   record('Offline summary')
   // Simulate Windows running the login command without registering a real startup item.
-  const login=await _electron.launch({args:[path.resolve('.'),`--user-data-dir=${dir}/profile`,'--kin-login'],env,timeout:30000})
+  const login=await _electron.launch({args:[path.resolve('.'),`--user-data-dir=${dir}/profile`,'kin-login'],env,timeout:30000})
   try {
     const page=await login.firstWindow()
     await page.getByText('Offline summary',{exact:true}).first().waitFor({timeout:10000})
@@ -99,6 +99,10 @@ async function smoke() {
     await p.locator('#trayHint').filter({hasText:'quits Kin'}).waitFor()
     await tray.check()
     await p.locator('#trayHint').filter({hasText:'gold tray icon'}).waitFor()
+    assert.equal(await p.locator('#logAddress').isVisible(),false)
+    await p.click('.logDetails summary')
+    assert.equal(await p.locator('#logAddress').textContent(),api)
+    await p.click('.logDetails summary')
     await shot('settings')
     const closeWindow=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close())
     const visible=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible())
@@ -221,7 +225,55 @@ async function smoke() {
     await shot('memory')
     console.log('PASS project notes, pin, search, explicit briefing and editing')
     await click('page:workspace')
-    await p.fill('#launch input[name=cwd]',project)
+    await p.locator('.workspaceChoice').filter({hasText:'sample'}).click()
+    assert.equal(await p.locator('#launch [name=cwd]').inputValue(),project)
+    await click('close')
+    for(let i=1;i<=18;i++){
+      const git=path.join(dir,'sample-long-project-'+i,'.git')
+      fs.mkdirSync(git,{recursive:true})
+      fs.writeFileSync(path.join(git,'HEAD'),'ref: refs/heads/main')
+    }
+    await click('page:repositories')
+    await click('scan')
+    await p.waitForFunction(()=>document.querySelectorAll('.registry').length===19)
+    const resize=async(width,height)=>{
+      await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),[width,height])
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+    }
+    for(const [width,height] of [[900,575],[1100,680],[1250,780]]){
+      await resize(width,height)
+      const state=await p.evaluate(()=>{
+        const sidebar=document.querySelector('aside')
+        const links=[...sidebar.querySelectorAll('button:not([hidden])')]
+        return {
+          fits:sidebar.scrollHeight<=sidebar.clientHeight&&sidebar.scrollWidth<=sidebar.clientWidth&&
+            links.every(b=>b.getBoundingClientRect().bottom<=innerHeight),
+          rows:sidebar.querySelectorAll('.shortcut').length,
+          pages:sidebar.querySelectorAll('nav button').length
+        }
+      })
+      assert.ok(state.fits,JSON.stringify({height,...state}))
+      assert.ok(state.rows>0&&state.rows<19)
+      assert.equal(state.pages,8)
+      await p.locator('#allProjects').waitFor()
+    }
+    await shot('sidebar')
+    await p.locator('aside .shortcut .tool').first().click()
+    assert.equal(await p.locator('#launch [name=cwd]').inputValue(),project)
+    await click('chooseProject')
+    await shot('chooser')
+    await p.fill('#workspacePicker input','long-project-15')
+    assert.equal(await p.locator('.workspaceChoice').count(),1)
+    await p.keyboard.press('Enter')
+    assert.equal(await p.locator('#launch [name=cwd]').inputValue(),path.join(dir,'sample-long-project-15'))
+    await click('chooseProject')
+    await p.fill('#workspacePicker input','missing-project')
+    assert.equal(await p.locator('.workspaceChoice').count(),0)
+    await click('pick')
+    assert.equal(await p.locator('#launch [name=cwd]').inputValue(),project)
+    assert.equal(await p.locator('.xterm').count(),0)
+    await shot('launch')
+    console.log('PASS non-scrolling sidebar at three sizes, direct launch, search, change and browse')
     await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>0})
     await p.click('#launch button.cta')
     await p.waitForFunction(()=>!team)
@@ -238,6 +290,15 @@ async function smoke() {
     }
     for(const id of [0,1,2])await p.waitForFunction(id=>document.querySelector('#term'+id+' .xterm-rows')?.textContent.includes('OK'+id),id)
     assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()))
+    await p.evaluate(()=>team.terms[0].write('Test scrollback\r\n'.repeat(80)))
+    await p.waitForFunction(()=>team.terms[0].buffer.active.baseY>20)
+    await p.hover('#term0 .xterm')
+    await p.mouse.wheel(0,-400)
+    await p.waitForFunction(()=>team.terms[0].buffer.active.viewportY<team.terms[0].buffer.active.baseY)
+    const slider=await p.locator('#term0 .scrollbar.vertical .slider').boundingBox()
+    const pane=await p.locator('#term0').boundingBox()
+    assert.ok(slider.width>0&&Math.abs(slider.x+slider.width-pane.x-pane.width)<12,'Scrollbar should hug the pane edge')
+    console.log('PASS mouse wheel scrollback and scrollbar position')
     await shot('workspace')
     await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>0})
     await closeWindow()

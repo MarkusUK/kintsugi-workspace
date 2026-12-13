@@ -31,7 +31,7 @@ function toast(message){
 function show(title,body){
   modal.innerHTML=`${titleRow(`<span id="dialog-title">${h(title)}</span>`,tool('close','close','Close'))}${body}<p role="alert" id="formError"></p>`
   if(!modal.open) modal.showModal()
-  modal.querySelector('input,textarea,select')?.focus()
+  modal.querySelector('input:not([type=hidden]),textarea,select')?.focus()
 }
 function report(error){
   const message=String(error.message||error).replace(/^Error invoking remote method '[^']+': Error: /,'')
@@ -98,17 +98,43 @@ function updateConnection(){
   const node=$('#connection')
   if(!node)return
   node.classList.toggle('offline',!online)
-  node.innerHTML=`<i></i> ${online?'Log connected':'Log offline'} <span>${updated?clock(updated):''}</span>`
-  node.title=online?`${data.address} · ${data.managed?'Started by Kin':'Existing service'}`:errorMessage
+  node.innerHTML=`<i></i> ${online?'Log connected':'Log offline'} ${icon('reset')}`
+  node.title=online?`Refresh · ${logStatus()} · ${updated?clock(updated):''}`:'Retry · '+errorMessage
 }
+
+// Only render complete rows. Keep the selected checkout visible even at the
+// minimum window height, and leave the full list accessible from the heading.
+function fitShortcuts(){
+  const box=$('.shortcuts')
+  if(!box?.clientHeight)return
+  const rows=Math.floor(box.clientHeight/parseFloat(getComputedStyle(box).gridAutoRows))
+  if(box.dataset.rows===String(rows))return
+  box.dataset.rows=rows
+  const repos=visibleRepos()
+  const shortcuts=repos.slice(0,rows)
+  const current=repo()
+  if(rows&&current&&!shortcuts.includes(current))shortcuts[rows-1]=current
+  $('#allProjects').hidden=repos.length<=rows
+  box.innerHTML=shortcuts.map(r=>{
+    const index=data.repos.indexOf(r)
+    const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name)+'</span>','projectName',r.repoPath||r.name)
+    const start=r.repoPath?tool('launch:'+index,'desk','Open workspace for '+r.name):''
+    return '<div class="shortcut '+(keyOf(r)===selected?'current':'')+'">'+open+start+'</div>'
+  }).join('')
+}
+const shortcutObserver=new ResizeObserver(fitShortcuts)
 function sidebar(){
-  $('aside').innerHTML=`${logo}<div id="connection" class="status"></div><nav>${Object.entries(pages).map(([id,[symbol,name]])=>
+  shortcutObserver.disconnect()
+  $('aside').innerHTML=`${logo}<button type="button" data-action="refresh" id="connection" class="status" aria-label="Refresh activity"></button>
+    <nav>${Object.entries(pages).map(([id,[symbol,name]])=>
     btn('page:'+id,icon(symbol)+name,id===page?'current':'')).join('')}</nav>
-    <div class="projects"><small>Projects</small>${tool('addProject','plus','Add local project')}</div>
-    <div class="shortcuts">${visibleRepos().slice(0,8).map(r=>btn('repo:'+data.repos.indexOf(r),icon('folder')+`<span>${h(r.name)}</span>`,keyOf(r)===selected?'current':'',r.repoPath||r.name)).join('')}
-    ${visibleRepos().length>8?btn('page:repositories','All repositories '+icon('right'),'link'):''}</div>
-    <div class="foot">${btn('refresh',icon('reset')+' Refresh')}${tool('page:settings','settings','Settings')}</div>`
+    <div class="projects"><small>Projects</small>
+    <button id="allProjects" data-action="page:repositories" class="link" hidden>All ${visibleRepos().length}</button>
+    ${tool('addProject','plus','Add local project')}</div>
+    <div class="shortcuts"></div>`
   updateConnection()
+  fitShortcuts()
+  shortcutObserver.observe($('.shortcuts'))
 }
 function hero(title,subtitle,kicker){
   return `<div class="hero"><div class="picture">${art.kin}</div><div class="intro"><small>${kicker}</small><h1>${title}</h1><p>${subtitle}</p></div></div>`
@@ -133,7 +159,7 @@ function dashboard(){
     <div class="lower"><section>${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
     ${recent.map(e=>btn('entry:'+data.entries.indexOf(e),`${badge(e.agent)}<span><strong>${h(e.title)}</strong><span class="muted">${h(e.repo)} · ${h(label(e.agent))} ${h(e.model)}</span></span><time>${day(e.timestamp)===today()?clock(e.timestamp):day(e.timestamp)}</time>${icon('next')}`,'entryLink')).join('')||emptyState()}</section>
     <section>${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}
-    ${titleRow('Workspace')}${team?btn('page:workspace',`<strong>${h(projectName(team.cwd))}</strong><span>${team.alive.filter(Boolean).length} terminals running</span>`,'hint'):btn('browse','Choose a local folder to start three PowerShell sessions.','hint')}</section></div>`
+    ${titleRow('Workspace')}${team?btn('page:workspace',`<strong>${h(projectName(team.cwd))}</strong><span>${team.alive.filter(Boolean).length} terminals running</span>`,'hint'):btn('page:workspace','Choose a project to start three PowerShell sessions.','hint')}</section></div>`
 }
 function emptyState(){
   if(!online)return '<p class="empty">No cached entries. Check the Log service or retry.</p>'
@@ -213,7 +239,7 @@ async function changeBackground(input){
 function settings(){
   const s=data.settings
   return titleRow('Settings')+`<div class="settings"><section class="panel"><h2>Repository discovery</h2>${s?`
-    <form id="settingsForm"><label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
+    <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p><label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
     ${data.scanStatus.dirStatus.map(d=>`<div class="muted">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</div>`).join('')}
     <label>Scan depth<select name="scanDepth">${[1,2,3].map(n=>option(n,n,s.scanDepth)).join('')}</select></label>
     <label><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
@@ -225,9 +251,11 @@ function settings(){
     <label><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
     <p id="loginHint">${loginHint()}</p>
     <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
-    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code>
+    <details class="logDetails"><summary>Technical details</summary>
+    <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
+    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
     <div class="row">${btn('refresh','Check connection','link')}${btn('quit','Quit Kintsugi','danger')}</div>
-    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installation. Run <code>npm run setup -- --migrate</code> to replace the old global Log tools.</p></section></div>`
+    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section></div>`
 }
 function render(){
   const input=$('main input[type=search]')
@@ -244,7 +272,7 @@ function render(){
   }
 }
 function navigate(id,filtered=false){
-  if(id==='workspace')return launch(features[page]&&project.repoPath&&!team?project.repoPath:'')
+  if(id==='workspace')return launch()
   modal.close()
   $('#workspace').hidden=true
   $('#shell').hidden=false

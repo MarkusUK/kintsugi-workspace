@@ -1,18 +1,65 @@
 'use strict'
 let team=null, commands=[], active=1, zoom=-1
 const work=$('#workspace')
+// Keep the displayed path bound to the clicked card even if Log refreshes.
+function chooseWorkspace(fullscreen=false,preferred=''){
+  const recent=localStorage.getItem('lastFolder')
+  const current=preferred||repo()?.repoPath||recent
+  const choices=new Map()
+  for(const dir of [current,recent]){
+    if(dir)choices.set(keyOf({repoPath:dir}),{name:projectName(dir),repoPath:dir})
+  }
+  for(const r of data.repos)if(r.repoPath)choices.set(keyOf(r),r)
+  show('Open workspace',`<div id="workspacePicker">
+    <div class="chooseSearch">${icon('search')}<input type="search" placeholder="Find a project or paste a folder path" aria-label="Find a project"></div>
+    <div class="chooseHeader"><small>Local projects</small><span class="muted" id="choiceCount"></span></div>
+    <div id="workspaceChoices"></div>
+    <div class="chooseFooter">${button('pick','Browse folders','folder')}${button('page:settings','Scan settings','settings','link')}</div>
+  </div>`)
+  const search=$('#workspacePicker input')
+  const list=$('#workspaceChoices')
+  const rows=[...choices.values()]
+  function filter(){
+    const term=search.value.trim().replace(/^"|"$/g,'')
+    const matches=rows.filter(r=>[r.name,r.repoPath,r.branch].join(' ').toLowerCase().includes(term.toLowerCase()))
+    if(/^(?:[a-z]:[\\/]|\\\\)/i.test(term)&&!matches.some(r=>keyOf(r)===keyOf({repoPath:term}))){
+      matches.push({repoPath:term,name:projectName(term)})
+    }
+    $('#choiceCount').textContent=matches.length+' available'
+    list.innerHTML=matches.map(r=>`<button class="workspaceChoice" type="button">
+      <span class="choiceFolder">${icon('folder')}</span>
+      <span><strong>${h(r.name)}</strong><span class="choicePath">${h(r.repoPath)}</span></span>
+      <span class="choiceMeta">${r.repoPath===recent?'Last opened':r.branch?icon('branch')+h(r.branch):''}</span>${icon('next')}
+    </button>`).join('')||'<p class="muted">No matching projects. Browse for a folder or update your scan settings.</p>'
+    list.querySelectorAll('button').forEach((button,i)=>{
+      button.onclick=()=>launch(matches[i].repoPath,fullscreen).catch(report)
+    })
+    list.scrollTop=0
+  }
+  search.oninput=filter
+  search.onkeydown=event=>{
+    if(event.key==='Enter'){event.preventDefault();list.querySelector('button')?.click()}
+    if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button')?.focus()}
+  }
+  $('#workspacePicker').dataset.fullscreen=String(fullscreen)
+  filter()
+}
+
 async function launch(path='',fullscreen=false){
   if(team){
     if(path&&path.toLowerCase()!==team.cwd.toLowerCase())return show('Workspace already running',`<p>${h(team.cwd)}</p><p>Close these sessions before starting another project.</p>${btn('resume','Return to workspace','cta')}`)
     return resume()
   }
-  const initial=path||repo()?.repoPath||localStorage.getItem('lastFolder')||''
+  if(!path)return chooseWorkspace(fullscreen)
+  const initial=path
   const choices=JSON.parse(localStorage.getItem('providers:'+initial)||'[]')
-  show('Open workspace',`<form id="launch"><label>Trusted local folder<div class="row"><input name="cwd" value="${h(initial)}" required>${btn('pick','Browse','plain')}</div></label>
+  show('Open workspace',`<form id="launch"><div class="chosenProject">
+    ${icon('folder')}<div><strong>${h(projectName(initial))}</strong><div class="choicePath">${h(initial)}</div></div>
+    ${btn('chooseProject','Change','link')}<input type="hidden" name="cwd" value="${h(initial)}"></div>
     ${['Top','Bottom left','Bottom right'].map((slot,i)=>`<label>${slot}<select name="pane${i}">${commands.map(c=>option(c,c,choices[i])).join('')}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember these commands for this folder</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
-    <p class="muted">Uses your Windows PowerShell profile and installed CLIs. No commands run until you confirm.</p>
+    <p class="muted">All three panes start in this folder using your Windows PowerShell profile. Only open trusted projects.</p>
     <button class="cta">Review launch</button></form>`)
 }
 async function startTeam(values){
@@ -49,9 +96,13 @@ async function startTeam(values){
 function installTerminal(i,box){
     const workspace=team
     team.boxes[i]=box
+    const colors=getComputedStyle(document.documentElement)
     const term=new Terminal({
       fontFamily:'"Cascadia Mono", Consolas, monospace',fontSize:14,lineHeight:1.12,scrollback:10000,
-      cursorBlink:true,theme:{background:'#11100f',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799'}
+      cursorBlink:true,theme:{background:'#11100f',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799',
+        scrollbarSliderBackground:colors.getPropertyValue('--scroll-rest').trim(),
+        scrollbarSliderHoverBackground:colors.getPropertyValue('--scroll-hover').trim(),
+        scrollbarSliderActiveBackground:colors.getPropertyValue('--scroll-active').trim()}
     })
     const fit=new FitAddon.FitAddon()
     term.loadAddon(fit)
@@ -199,14 +250,11 @@ function bindDivider(node,cwd){
 async function terminalAction(type,arg){
   switch(type){
     case 'launch':return launch(data.repos[arg].repoPath)
-    case 'browse':{
-      const path=await kin.folder()
-      if(path)return launch(path)
-      break
-    }
+    case 'chooseProject':return chooseWorkspace($('#launch [name=fullscreen]').checked,$('#launch [name=cwd]').value)
     case 'pick':{
+      const picker=$('#workspacePicker')
       const path=await kin.folder()
-      if(path)return launch(path,$('[name=fullscreen]').checked)
+      if(path&&modal.open&&picker.isConnected)return launch(path,picker.dataset.fullscreen==='true')
       break
     }
     case 'resume':return resume()

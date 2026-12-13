@@ -3,7 +3,7 @@
 const {spawn} = require('node:child_process')
 const path = require('node:path')
 const root = path.resolve(__dirname, '..')
-const child = spawn(require('electron'), [root, '--kin-login'], {
+const child = spawn(require('electron'), [root, 'kin-login'], {
   cwd: root, detached: true, stdio: 'ignore', windowsHide: true
 })
 child.on('error', error => {

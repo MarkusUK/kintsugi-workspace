@@ -1,22 +1,44 @@
 [hidden]{display:none!important}
 #shell{display:grid;grid-template-columns:clamp(200px,17vw,260px) minmax(0,1fr);min-height:100dvh}
-aside{background:#171715;border-right:1px solid var(--line);padding:24px 16px 10px;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;overflow:auto}
+/* A narrow painted thumb with a wider hit area for dragging. */
+:root{color-scheme:dark;--scroll-rest:#817159;--scroll-hover:#b89966;--scroll-active:#e7bf78}
+@media(forced-colors:none){
+  ::-webkit-scrollbar{width:11px;height:11px}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+  ::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:12px;background:var(--scroll-rest) padding-box}
+  ::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-hover)}
+  ::-webkit-scrollbar-thumb:active{background-color:var(--scroll-active)}
+  .xterm .xterm-scrollable-element>.scrollbar.vertical>.slider{
+    border-inline:4px solid transparent;border-radius:10px;background-clip:padding-box!important
+  }
+}
+aside{background:#171715;border-right:1px solid var(--line);padding:20px 14px 10px;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;min-width:0}
 .logo{padding:0 10px}
-#connection{margin:14px 14px 26px}
+#connection{margin:7px 0 14px;min-height:32px;gap:9px;padding:6px 13px}
+#connection .ico{margin-left:auto;color:var(--muted);width:15px}
+#connection:hover .ico{color:var(--accent)}
 #connection.offline,.danger{color:#f1a68d}
-#connection span,.filters #matches,.agentRow em,.bar .row,.strip .state,.detail .danger{margin-left:auto}
-nav,.shortcuts{display:grid;gap:2px}
-aside button{min-height:40px;justify-content:flex-start;width:100%;gap:13px}
+.filters #matches,.agentRow em,.bar .row,.strip .state,.detail .danger{margin-left:auto}
+nav{display:grid;gap:2px}
+aside button{min-height:40px;justify-content:flex-start;width:100%;gap:12px}
 aside .current{box-shadow:inset 3px 0 var(--accent)}
-aside button small{margin-left:auto;letter-spacing:0;font-size:10px;color:#aea598}
-.foot,.projects,.scope,.registry,.controls,.bar,.strip{display:flex;align-items:center;gap:12px}
-.projects{margin:20px 0 5px 12px;justify-content:space-between}
-.projects small,.shortcuts,.foot,.strip{color:var(--muted)}
-.projects .tool{justify-content:center}
+.projects,.scope,.registry,.controls,.bar,.strip{display:flex;align-items:center;gap:12px}
+.projects{margin:16px 0 5px;padding:7px 0 0 12px;border-top:1px solid var(--line);gap:4px}
+.projects small,.shortcuts,.strip{color:var(--muted)}
+.projects small{margin-right:auto}
+.projects button,.shortcut .tool{width:auto;min-height:30px;padding:5px 7px;justify-content:center}
+#allProjects{font-size:12px;white-space:nowrap}
 .shortcuts span,.bar strong,.entryLink strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.shortcuts{margin-bottom:18px}
-.shortcuts button{min-height:34px;font-size:14px}
-.foot{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+.shortcuts{flex:1;min-height:0;display:grid;grid-auto-rows:36px;grid-template-columns:minmax(0,1fr);align-content:start}
+.shortcut{display:flex;align-items:center;border-radius:7px}
+.shortcut.current{color:var(--accent);background:var(--chip)}
+.shortcut button{min-height:0;height:100%;min-width:0;font-size:14px;gap:9px}
+.shortcut .projectName{padding:4px 5px 4px 12px}
+.shortcut .tool{height:30px;color:var(--muted);opacity:.65}
+.shortcut .tool .ico{width:16px}
+.shortcut:is(:hover,:focus-within,.current) .tool{opacity:1;color:var(--accent)}
+.logDetails{font-size:14px;color:var(--muted);margin:8px 0}
+.logDetails summary{cursor:pointer;color:var(--accent)}
 main{padding:12px var(--g) 36px}
 main .hero{margin:-12px calc(-1 * var(--g)) 0;height:clamp(170px,15.5vw,310px);padding:0 var(--g)}
 .intro p,.panel p,.empty{color:var(--muted);line-height:1.65;margin:10px 0}
@@ -94,8 +116,8 @@ dialog .row input{margin:7px 0}
 .terminal{flex:1;padding:5px 2px 0 8px;min-height:0;overflow:hidden}
 .sizer{position:absolute;touch-action:none;z-index:5}
 .sizer:hover,.sizer:focus-visible{background:#e7bf7866}
-.horizontal{left:0;right:0;top:calc(var(--height) - 3px);height:7px;cursor:row-resize}
-.vertical{bottom:0;left:calc(var(--width) - 3px);top:var(--height);width:7px;cursor:col-resize}
+.sizer.horizontal{left:0;right:0;top:calc(var(--height) - 3px);height:7px;cursor:row-resize}
+.sizer.vertical{bottom:0;left:calc(var(--width) - 3px);top:var(--height);width:7px;cursor:col-resize}
 .solo .grid{grid-template-columns:1fr;grid-template-rows:1fr}
 .solo .sizer{display:none}
 @media(max-width:1100px){
@@ -108,9 +130,18 @@ dialog .row input{margin:7px 0}
  .registry{gap:4px}
 }
 @media(max-height:800px){
- aside{padding-top:12px}aside button{min-height:34px}
- #connection{margin-bottom:12px}
- .projects{margin-top:10px}
+ aside{padding-top:12px}
+ aside nav button{height:34px;min-height:0;padding-block:4px}
+ #connection{margin:4px 0 8px}
+ .projects{margin:10px 0 4px}
+ .shortcuts{grid-auto-rows:32px}
+}
+@media(max-height:640px){
+ aside nav button{height:30px}
+ aside .logo{font-size:23px}
+ aside .logo svg{width:30px;height:30px}
+ .projects{margin-top:6px;padding-top:3px}
+ .shortcuts{grid-auto-rows:30px}
 }
 
 .projectHeader{border-block:1px solid var(--line);padding:16px 0}
@@ -151,3 +182,24 @@ dialog .heading{overflow-wrap:anywhere}
 .windows p{font-size:14px;margin:4px 0 12px}
 .windows .row{margin-top:10px;justify-content:space-between;flex-wrap:wrap}
 .windows .row button{padding-inline:0}
+
+html:has(dialog[open]){overflow:hidden}
+dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
+.chooseSearch,.chooseHeader,.chooseFooter,.chosenProject,.choiceMeta{display:flex;align-items:center;gap:10px}
+.chooseSearch,.chosenProject{padding:11px 14px;border:1px solid var(--line);border-radius:9px;background:var(--bg);margin:4px 0 16px}
+.chooseSearch:focus-within{border-color:var(--accent)}
+.chooseSearch .ico,.chosenProject .ico{color:var(--accent)}
+.chooseSearch input[type=search]{padding:0;border:0;outline:0;margin:0}
+.chooseHeader,.chooseFooter{justify-content:space-between}
+.chooseHeader{margin:0 4px 6px}
+.chooseFooter{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+#workspaceChoices{max-height:min(416px,48dvh);overflow:auto;overscroll-behavior:contain;padding:4px}
+.workspaceChoice{display:grid;grid-template-columns:34px minmax(0,1fr) auto 16px;gap:12px;width:100%;padding:11px 9px}
+.workspaceChoice+.workspaceChoice{border-top:1px solid var(--line)}
+.workspaceChoice strong,.chosenProject strong{display:block;overflow-wrap:anywhere;font-weight:600}
+.choiceFolder{display:grid;place-items:center;background:var(--chip);color:var(--accent);width:34px;height:34px;border-radius:8px}
+.choicePath,.choiceMeta{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.choicePath{display:block;margin-top:3px}
+.choiceMeta{max-width:105px;gap:4px}
+.choiceMeta .ico{width:14px}
+.chosenProject .link{margin-left:auto}

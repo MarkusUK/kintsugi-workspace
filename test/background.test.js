@@ -19,7 +19,10 @@ test('tray preference survives a restart and login is explicitly enabled per app
         assert.equal(latest.path,path)
         assert.deepEqual(latest.args,args)
       }
-      return {openAtLogin:latest?.openAtLogin||false}
+      const unrelated={name:'AnotherApp',path,args,scope:'user',enabled:true}
+      const launchItems=[unrelated]
+      if(latest?.openAtLogin)launchItems.push({...latest,scope:'user',enabled:true})
+      return {openAtLogin:false,launchItems}
     }
   }
   const first=preferences(app,'electron.exe')
@@ -30,7 +33,7 @@ test('tray preference survives a restart and login is explicitly enabled per app
   assert.equal(writes.length,0)
   second.setStartup(true)
   assert.deepEqual(writes[0],{
-    name:'KintsugiWorkspace',openAtLogin:true,path:'electron.exe',args:[`"${home}"`,'--kin-login']
+    name:'KintsugiWorkspace',openAtLogin:true,path:'electron.exe',args:[home,'kin-login']
   })
   assert.equal(second.state().startWithWindows,true)
   second.setStartup(false)
@@ -38,4 +41,18 @@ test('tray preference survives a restart and login is explicitly enabled per app
   assert.throws(()=>second.setStartup('true'))
   assert.throws(()=>second.saveTray(1))
   assert.equal(writes.length,2)
+})
+
+test('ignore disabled and incorrectly quoted Windows startup registrations',()=>{
+  const target = {name:'KintsugiWorkspace',path:'electron.exe',args:['Kin workspace','kin-login'],scope:'user',enabled:true}
+  const app={
+    getPath:()=>os.tmpdir(),getAppPath:()=>target.args[0],
+    getLoginItemSettings:()=>({openAtLogin:true,launchItems:[
+      {...target,enabled:false},
+      {...target,args:['"Kin workspace"','kin-login']},
+      {...target,scope:'machine'},
+      {...target,name:'OtherApp'}
+    ]})
+  }
+  assert.equal(preferences(app,target.path).state().startWithWindows,false)
 })

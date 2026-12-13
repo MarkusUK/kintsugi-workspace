@@ -1,6 +1,7 @@
 'use strict'
 // Run the real desktop app with a separate profile, free loopback port and disposable history.
 const { _electron } = require('playwright-core')
+const { launchArgs } = require('../desktop/launcher')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -23,7 +24,7 @@ async function smoke() {
   const record=title=>execFileSync(process.execPath,[path.resolve('log/bin/klog.js'),'--agent','codex','--model','test','--title',title,'--summary','- Test **work**\n- <img src=x>'],{cwd:project,env})
   record('Offline summary')
   // Simulate Windows running the login command without registering a real startup item.
-  const login=await _electron.launch({args:[path.resolve('.'),`--user-data-dir=${dir}/profile`,'kin-login'],env,timeout:30000})
+  const login=await _electron.launch({args:[path.resolve('.'),`--user-data-dir=${dir}/profile`,...launchArgs(['tray'],project)],env,timeout:30000})
   try {
     const page=await login.firstWindow()
     await page.getByText('Offline summary',{exact:true}).first().waitFor({timeout:10000})
@@ -39,7 +40,7 @@ async function smoke() {
     for(let i=0;i<50&&fs.existsSync(path.join(dir,'server.pid'));i++)await new Promise(r=>setTimeout(r,100))
     assert.equal(fs.existsSync(path.join(dir,'server.pid')),false)
   }
-  const app=await _electron.launch({args:['.',`--user-data-dir=${dir}/profile`,'open',project,'--fullscreen'],env,timeout:30000})
+  const app=await _electron.launch({args:[path.resolve('.'),`--user-data-dir=${dir}/profile`,...launchArgs(['agents'],project)],env,timeout:30000})
   const errors=[]
   try{
     const p=await app.firstWindow()

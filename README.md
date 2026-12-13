@@ -6,10 +6,23 @@ A local Windows workspace for coordinating coding agents across repositories. **
 
 ```powershell
 npm ci
-npm start
+npm run install:launcher
 ```
 
-In **Settings → Repository discovery**, add parent folders like `C:\GitHub` and select **Save and rescan**. In **Open workspace**, search for a specific project and choose it by name and path. The split-pane button beside a project in the sidebar goes straight to its launch options. Review the three commands before starting. **Browse folders** still works for unlisted projects. Or run `npm run workspace -- "C:\GitHub\my-repo" --fullscreen` here. From any directory, `& C:\GitHub\kintsugi-workspace\kintsugi.ps1 -Fullscreen` opens the same preview for the current folder. An optional profile shortcut is `function kin { & C:\GitHub\kintsugi-workspace\kintsugi.ps1 -Fullscreen }`. This leaves your existing `agents` command alone.
+After this one-time setup, search for **Kintsugi** in the Windows Start Menu or use the following commands from any directory.
+
+| Command | Result |
+| --- | --- |
+| `kintsugi` | Open or restore the dashboard window |
+| `kintsugi tray` | Start Kin in the background when tray mode is enabled |
+| `kintsugi open` | Preview a workspace in the terminal's current folder |
+| `kintsugi open "C:\GitHub\my repo"` | Preview a specific checkout |
+| `kintsugi agents` | Preview the current folder in fullscreen mode |
+| `kintsugi --help` | Show launcher commands |
+
+The launcher uses the current checkout and its local Electron installation. Keep this folder in place. The setup command creates a Start Menu shortcut and a `kintsugi.cmd` file in your npm command directory, which must be on PATH. Add `-- --desktop` to the setup command for an optional desktop shortcut. Run setup again if the checkout moves. It leaves your PowerShell profile and existing `agents` command alone. You can still use `npm start` in the checkout for development.
+
+In **Settings → Repository discovery**, add parent folders like `C:\GitHub` and select **Save and rescan**. In **Open workspace**, search for a specific project and choose it by name and path. The split-pane button beside a project in the sidebar goes straight to its launch options. Review the three commands before starting. **Browse folders** still works for unlisted projects.
 
 - **Dashboard and Activity** read the local Kintsugi Log service. Search, filter, pin, annotate, copy, create or delete entries. Shared history and scan settings take effect immediately. Settings and Repositories control discovery.
 - **Projects** — the sidebar shows the shortcuts that fit, including your selected project. Use **All** for the full repository list. Use the sidebar plus button to add a local folder without changing your scan settings or starting agents. Select a project to open its overview, activity, board, reviews, notes or workspace. Removing a shortcut keeps its history and files. Scanning may still discover the same folder.

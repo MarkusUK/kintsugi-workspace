@@ -5,7 +5,6 @@ const pages = {
   repositories:['folder','Repositories'], board:['board','Task board'], reviews:['review','Reviews'],
   memory:['book','Memory'], settings:['settings','Settings']
 }
-const future = {memory:'Project notes'}
 const features = {}
 const labels = { codex:'Codex', claude:'Claude', antigravity:'Antigravity', gemini:'Gemini', other:'Other' }
 const label = a => Object.hasOwn(labels,a) ? labels[a] : a
@@ -96,7 +95,7 @@ function updateConnection(){
 }
 function sidebar(){
   $('aside').innerHTML=`${logo}<div id="connection" class="status"></div><nav>${Object.entries(pages).map(([id,[symbol,name]])=>
-    btn('page:'+id,icon(symbol)+name+(future[id]?'<small>Soon</small>':''),id===page?'current':'')).join('')}</nav>
+    btn('page:'+id,icon(symbol)+name,id===page?'current':'')).join('')}</nav>
     <div class="projects"><small>Projects</small>${tool('browse','plus','Choose workspace folder')}</div>
     <div class="shortcuts">${visibleRepos().slice(0,8).map(r=>btn('repo:'+data.repos.indexOf(r),icon('folder')+`<span>${h(r.name)}</span>`,keyOf(r)===selected?'current':'',r.repoPath||r.name)).join('')}
     ${visibleRepos().length>8?btn('page:repositories','All repositories '+icon('right'),'link'):''}</div>
@@ -198,7 +197,7 @@ function render(){
   sidebar()
   const banner=online?'':`<div class="warning">${h(errorMessage||'Connecting to Kintsugi Log…')}${btn('refresh','Retry')}</div>`
   const content=features[page]?.view || {dashboard,activity,repositories,settings}[page]
-  $('main').innerHTML=banner+(content?content():hero(pages[page][1],future[page]+' will be available in a later release.','Planned')+button('page:dashboard','Back to dashboard','grid','link'))
+  $('main').innerHTML=banner+content()
   timeline()
   if(cursor&&page==='activity'){
     const box=$('main input[type=search]')
@@ -268,7 +267,7 @@ document.addEventListener('click',event=>{
   if(button) action(button.dataset.action,button).catch(report)
 })
 document.addEventListener('input',event=>{
-  if(event.target.type==='search'){query=event.target.value;timeline()}
+  if(event.target.matches('main input[type=search]:not(#findMemo)')){query=event.target.value;timeline()}
 })
 document.addEventListener('change',event=>{
   if(event.target.id==='projectPicker'){

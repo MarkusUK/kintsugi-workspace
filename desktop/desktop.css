@@ -132,3 +132,11 @@ dialog .heading{overflow-wrap:anywhere}
 .reviewList .entryLink{grid-template-columns:auto minmax(0,1fr) auto auto auto}
 .reviewList{margin-top:20px}
 .reviewList .entryLink strong{white-space:normal;overflow-wrap:anywhere}
+
+.memoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:16px;align-items:start;margin-top:22px}
+.memoGrid .slip{padding:16px 22px}
+.memoGrid .scope{margin:0}
+.memoGrid .notice{line-height:1.65;max-height:265px;overflow:auto}
+.memoGrid .muted{font-size:13px;margin:22px 0 12px}
+.memoGrid label{margin:0}
+.memoGrid h3{margin:10px 0;font:24px var(--serif)}

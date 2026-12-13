@@ -70,16 +70,13 @@ function logInfo(msg) {
 }
 
 function safeWriteFile(filePath, content) {
-  const tmpFile = `${filePath}.tmp`;
+  // Never truncate the good file when the volume is full or the target is locked.
+  const tmpFile = filePath + '.' + crypto.randomUUID() + '.tmp';
   try {
-    fs.writeFileSync(tmpFile, content, 'utf8');
+    fs.writeFileSync(tmpFile, content, { encoding: 'utf8', flag: 'wx', flush: true });
     fs.renameSync(tmpFile, filePath);
-  } catch (_) {
-    // Fallback if Windows briefly locks rename
-    fs.writeFileSync(filePath, content, 'utf8');
-    try {
-      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-    } catch (__) {}
+  } finally {
+    try { fs.unlinkSync(tmpFile); } catch {}
   }
 }
 
@@ -449,7 +446,7 @@ function readRequestBody(req, maxBytes = 2 * 1024 * 1024) {
 function buildSummaryPayload(entries, forceScan = false) {
   const repoMap = new Map();
 
-  const agentCounts = {};
+  const agentCounts = Object.create(null);
   const todayStr = new Date().toISOString().slice(0, 10);
   let todayCount = 0;
 
@@ -768,3 +765,4 @@ function cleanup() {
 
 process.on('SIGINT', cleanup);
 process.on('SIGTERM', cleanup);
+if (process.send) process.on('disconnect', cleanup);

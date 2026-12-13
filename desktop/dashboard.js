@@ -64,8 +64,8 @@ async function refresh(){
       data={...snapshot,repos:withFolders(logRepos)}
       fingerprint=signature
       if(selected&&!repo()&&page!=='project')selected=''
-      if(page!=='settings'||!$('#settingsForm')||!previous)render()
-      else sidebar()
+      if(previous&&((page==='settings'&&$('#settingsForm'))||page==='memory'))sidebar()
+      else render()
     }else updateConnection()
   }catch(error){
     online=false
@@ -84,7 +84,7 @@ async function change(action,payload,message){
     modal.close()
     if(action==='settings')fingerprint=''
     await refresh()
-    if(action==='settings')render()
+    if(action==='settings')render() // Reflect normalized scan settings.
     toast(message)
   }finally{saving=false}
 }
@@ -244,7 +244,7 @@ async function action(value,button){
   if(type==='repo')return openProject(data.repos[arg])
   if(type==='addProject')return addProject()
   if(type==='entry'){journal(page==='project'?selected:'');openIds.add(e.id);timeline();$('#timeline [aria-expanded=true]')?.scrollIntoView({block:'center'});return}
-  if(type==='refresh'){fingerprint='';return refresh()}
+  if(type==='refresh'){fingerprint='';await refresh();if(page==='settings')toast(online?'Log connected':'Log offline');return}
   if(type==='new')return manual()
   if(type==='scan')return change('scan',{},'Repository list refreshed')
   if(type==='empty'){showEmpty=!showEmpty;return render()}

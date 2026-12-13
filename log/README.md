@@ -1,8 +1,12 @@
-# KINTSUGI LOG (AV-Clean Package) // 金継ぎ記録
+# Kintsugi Log
 
-This package contains **only plain Node.js and HTML files** — no `.bat`, `.ps1`, `.vbs`, or `wscript.exe` launchers.
+The [Kin desktop app](../README.md) reuses an existing Log service or starts this bundled one. The instructions below are for standalone use. The CLI and MCP server can append offline entries to the shared local JSONL file.
 
-## Install (3 Commands)
+## Agent integrations
+
+Choose one route per task. The global instruction block uses the MCP tool if available and falls back to klog. After installing the package, point an agent's stdio MCP configuration at `kintsugi-mcp` or use Node with the absolute path to `mcp-server.js`. See the [example configuration](agent-configs/mcp-config-snippet.json) and adapt its paths. The [optional hook bridge](hooks/hook-bridge.js) is for clients configured to deliver completion events. The desktop setup command does not enable hooks, edit MCP settings or schedule a background task.
+
+## Standalone installation
 
 1. Extract this folder to a permanent location, e.g. `C:\Dev\kintsugi-log`.
 2. Open PowerShell or Windows Terminal inside that folder and run:
@@ -20,7 +24,7 @@ This package contains **only plain Node.js and HTML files** — no `.bat`, `.ps1
    ```
    Open **http://127.0.0.1:4789** in your browser.
 
-## Auto-Start on Windows Login (Without VBS / Antivirus Triggers)
+## Optional startup on Windows login
 
 Use Windows **Task Scheduler** (`Win + R` -> `taskschd.msc`):
 1. Click **Create Basic Task...** -> Name it `KintsugiLog`.

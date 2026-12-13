@@ -25,9 +25,11 @@ async function startTeam(values){
   catch(err){team=null;throw err}
   if(!cwd){team=null;return}
   team.cwd=cwd
-  localStorage.setItem('lastFolder',cwd)
-  if(values.remember)localStorage.setItem('providers:'+cwd,JSON.stringify(providers))
-  else localStorage.removeItem('providers:'+cwd)
+  try{
+    localStorage.setItem('lastFolder',cwd)
+    if(values.remember)localStorage.setItem('providers:'+cwd,JSON.stringify(providers))
+    else localStorage.removeItem('providers:'+cwd)
+  }catch{toast('Could not save launch preferences.')}
   zoom=-1
   active=1
   work.innerHTML=`<div class="bar">${btn('home',logo,'home','Dashboard')}<strong title="${h(cwd)}">${h(projectName(cwd))}</strong>
@@ -178,7 +180,7 @@ function bindDivider(node,cwd){
     value=Math.max(20,Math.min(80,Math.round(n)))
     work.style.setProperty('--'+axis,value+'%')
     node.setAttribute('aria-valuenow',value)
-    localStorage.setItem(key,value)
+    try{localStorage.setItem(key,value)}catch{toast('Could not save pane layout.')}
   }
   move(Number(localStorage.getItem(key))||(width?50:35))
   node.onpointerdown=e=>{
@@ -266,7 +268,7 @@ kin.exit(({id,exitCode})=>{
   team.alive[id]=false
   const status=$(`[data-pane="${team.slots.indexOf(id)}"] .state`)
   if(status)status.textContent=`Exited · ${exitCode}`
-  if(page==='dashboard')render()
+  if(page==='dashboard'||page==='project')render()
 })
 kin.changed(scheduleRefresh)
 kin.open(args=>launch(args.path,args.fullscreen))

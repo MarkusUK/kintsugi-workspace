@@ -35,6 +35,7 @@ class LogClient {
     } catch (error) {
       if (error.cause?.code !== 'ECONNREFUSED') throw error
     }
+    if (this.closed) throw Error('Kin has closed')
     if (!this.child) {
       const child = fork(path.join(__dirname, '../log/server.js'), [], {
         windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -73,7 +74,7 @@ class LogClient {
     stream.setTimeout(55000, () => stream.destroy())
     stream.on('close', () => {
       this.stream = null
-      if (!this.closed) this.notify()
+      if (!this.closed) setTimeout(() => { if (!this.closed) this.notify() }, 2000).unref()
     })
   }
 
@@ -110,7 +111,8 @@ class LogClient {
   close() {
     this.closed = true
     this.stream?.destroy()
-    this.child?.kill()
+    if (this.child?.connected) this.child.disconnect()
+    else this.child?.kill()
   }
 }
 module.exports = { LogClient }

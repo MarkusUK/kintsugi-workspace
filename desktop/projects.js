@@ -47,7 +47,7 @@ function projectChoices(){
   return projects
 }
 function projectHeader(info){
-  return `<div class="scope projectHeader"><select aria-label="Project" id="projectPicker">${[...projectChoices()].map(([key,r])=>
+  return `<div class="scope projectHeader"><select aria-label="Project" id="projectPicker" title="${h(project.repoPath||project.name)}">${[...projectChoices()].map(([key,r])=>
     option(key,r.name+(r.repoPath?' · '+r.repoPath:''),projectKey(project))).join('')}</select><span class="muted">${info}</span></div>`
 }
 function items(kind=page){

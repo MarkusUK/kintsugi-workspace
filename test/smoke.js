@@ -22,14 +22,22 @@ async function smoke() {
   execFileSync('git',['init','-q'],{cwd:project})
   const record=title=>execFileSync(process.execPath,[path.resolve('log/bin/klog.js'),'--agent','codex','--model','test','--title',title,'--summary','- Test **work**\n- <img src=x>'],{cwd:project,env})
   record('Offline summary')
-  const app=await _electron.launch({args:['.',`--user-data-dir=${dir}/profile`],env,timeout:30000})
+  const app=await _electron.launch({args:['.',`--user-data-dir=${dir}/profile`,'open',project,'--fullscreen'],env,timeout:30000})
   const errors=[]
   try{
     const p=await app.firstWindow()
     p.on('pageerror',err=>{errors.push(err.message);console.error(err.message)})
     p.setDefaultTimeout(9000)
     const click=action=>p.locator(`[data-action="${action}"]:visible`).first().click()
-    const shot=name=>process.env.KIN_SCREENSHOTS?p.screenshot({path:path.join(process.env.KIN_SCREENSHOTS,name+'.png')}):null
+    const shot=name=>process.env.KIN_SCREENSHOTS?p.screenshot({
+      path:path.join(process.env.KIN_SCREENSHOTS,name+'.jpg'),type:'jpeg',quality:88,scale:'css'
+    }):null
+    await p.locator('#launch').waitFor()
+    assert.equal(await p.locator('#launch [name=cwd]').inputValue(),project)
+    assert.equal(await p.locator('#launch [name=fullscreen]').isChecked(),true)
+    assert.equal(await p.locator('.xterm').count(),0)
+    await click('close')
+    console.log('PASS command-line folder preview without auto-launch')
     await p.getByText('Offline summary',{exact:true}).first().waitFor()
     await shot('dashboard')
     const api='http://127.0.0.1:'+port
@@ -44,6 +52,7 @@ async function smoke() {
     assert.equal((await fetch(api+'/api/health').then(r=>r.json())).pid,service.pid)
     record('Live update')
     await p.getByText('Live update',{exact:true}).first().waitFor()
+    await shot('dashboard')
     await click('page:activity')
     await click('toggle:0')
     assert.equal(await p.locator('.markdown strong').innerText(),'work')
@@ -59,6 +68,7 @@ async function smoke() {
     await p.click('#manual button')
     await p.getByText('Manual entry',{exact:true}).waitFor()
     await shot('activity')
+    assert.equal(await p.locator('.markdown img').count(),0)
     await p.fill('input[type=search]','日本語')
     assert.equal(await p.locator('.headingLine').count(),1)
     await click('toggle:0')
@@ -102,6 +112,7 @@ async function smoke() {
     assert.equal(await p.locator('.slip').count(),0)
     await p.selectOption('#projectPicker',{index:1})
     assert.equal(await p.locator('[data-stage]').inputValue(),'Working')
+    assert.ok((await p.locator('#projectPicker').boundingBox()).width>300)
     await shot('board')
     await p.click('.openTask')
     await p.fill('#taskForm [name=title]','Confirm reload')
@@ -173,6 +184,12 @@ async function smoke() {
     console.log('PASS project notes, pin, search, explicit briefing and editing')
     await click('page:workspace')
     await p.fill('#launch input[name=cwd]',project)
+    await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>0})
+    await p.click('#launch button.cta')
+    await p.waitForFunction(()=>!team)
+    assert.equal(await p.locator('.xterm').count(),0)
+    await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1})
+    await p.locator('[name=fullscreen]').check()
     await p.click('#launch button.cta')
     await p.locator('#term2 .xterm').waitFor()
     await p.waitForTimeout(1600)
@@ -182,7 +199,15 @@ async function smoke() {
       await p.keyboard.press('Enter')
     }
     for(const id of [0,1,2])await p.waitForFunction(id=>document.querySelector('#term'+id+' .xterm-rows')?.textContent.includes('OK'+id),id)
+    assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()))
     await shot('workspace')
+    await p.keyboard.press('Alt+Shift+i')
+    await p.locator('#workspace.immersive').waitFor()
+    await p.keyboard.press('Escape')
+    await p.locator('#workspace.immersive').waitFor({state:'detached'})
+    await click('fullscreen')
+    await p.waitForFunction(()=>document.querySelector('.bar').offsetHeight===38)
+    console.log('PASS cancel launch, full screen, immersive toolbar and restore')
     await p.evaluate(()=>team.terms[2].selectAll())
     await click('requestReview')
     const selectedText=await p.locator('#reviewDraft textarea').inputValue()
@@ -212,6 +237,22 @@ async function smoke() {
     await click('stop')
     await p.locator('#shell:visible').waitFor()
     console.log('PASS three Windows PTYs, focus, zoom, return and stop')
+    const history=path.join(dir,'entries.jsonl')
+    const rpc={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'log_agent_work',
+      arguments:{title:'MCP entry',summary:'From a test tool',agent:'codex',filesChanged:['sample.js']}}}
+    const result=execFileSync(process.execPath,[path.resolve('log/mcp-server.js')],{
+      cwd:project,env,encoding:'utf8',input:JSON.stringify(rpc)+'\n'
+    })
+    assert.ok(JSON.parse(result).result)
+    await p.getByText('MCP entry',{exact:true}).first().waitFor()
+    const latest=(await fetch(api+'/api/entries').then(r=>r.json())).entries[0]
+    assert.equal(latest.source,'mcp')
+    assert.deepEqual(latest.filesChanged,['sample.js'])
+    fs.appendFileSync(history,'{"broken"\n')
+    const before=fs.readFileSync(history,'utf8')
+    assert.equal((await fetch(api+'/api/entries/'+latest.id,{method:'DELETE'})).status,400)
+    assert.equal(fs.readFileSync(history,'utf8'),before)
+    console.log('PASS MCP logging and refusal to rewrite malformed history')
     assert.deepEqual(errors,[])
   }catch(error){
     const p=app.windows()[0]
@@ -222,7 +263,9 @@ async function smoke() {
     await app.close()
     // ConPTY and Chromium can hold a directory briefly after the window exits.
     await new Promise(resolve=>setTimeout(resolve,800))
+    const stopped=!fs.existsSync(path.join(dir,'server.pid'))
     await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:180})
+    assert.ok(stopped,'Owned Log did not clean up')
   }
 }
 smoke().catch(err=>{console.error(err);process.exitCode=1})

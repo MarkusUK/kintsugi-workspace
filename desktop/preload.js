@@ -4,6 +4,7 @@ const listen = channel => fn => { ipcRenderer.on(channel, (_event, data) => fn(d
 contextBridge.exposeInMainWorld('kin', {
   initial: call('initial'), list: call('log:list'), change: call('log:change'),
   folder: call('folder'), copy: call('copy'), fullscreen: call('fullscreen'),
+  newSession: call('session:new'), endSession: call('session:stop'),
   start: call('start'), stop: call('stop'),
   input: (id, data) => ipcRenderer.send('pty:input', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),

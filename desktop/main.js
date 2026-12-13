@@ -8,7 +8,7 @@ const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
 const commands = ['PowerShell', 'codex', 'claude', 'gemini', 'agy']
 const terminals = new Map()
-let window, shuttingDown = false
+let window, workspacePath, shuttingDown = false
 let initial = launchOptions(process.argv, process.cwd())
 
 function launchOptions(argv, cwd) {
@@ -72,6 +72,7 @@ function spawnPane(id, cwd, command) {
   })
 }
 function stopAll() {
+  workspacePath = null
   for (const [id, term] of terminals) {
     terminals.delete(id)
     try { term.kill() } catch {}
@@ -88,7 +89,7 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('before-input-event', (event, input) => {
-    if (terminals.size && ((input.control && input.key.toLowerCase() === 'r') || input.key === 'F5')) event.preventDefault()
+    if (terminals.size && input.key === 'F5') event.preventDefault()
   })
   window.on('close', e => {
     if (!shuttingDown && terminals.size && !confirm('End running shells and exit?', `${terminals.size} running terminal sessions will be stopped.`, 'Stop and exit')) {
@@ -130,11 +131,29 @@ handle('start', (folder, team, fullscreen) => {
     stopAll()
     throw error
   }
+  workspacePath = cwd
   if (fullscreen) window.setFullScreen(true)
   return cwd
 })
+handle('session:new', (id, command) => {
+  if (!workspacePath || !Number.isSafeInteger(id) || id < 3 || terminals.has(id) ||
+      !commands.includes(command)) throw Error('Invalid session')
+  if (terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run.')
+  if (!confirm('Start another session?', workspacePath + '\n\nWindows PowerShell · ' + command +
+      '\nThe previous session stays open. These processes share the checkout and your Windows permissions.', 'Start session')) return false
+  spawnPane(id, workspacePath, command)
+  return true
+})
+handle('session:stop', id => {
+  const term = terminals.get(id)
+  if (!term) return true
+  if (!confirm('End session ' + (id + 1) + '?', 'This will stop its shell and any running process.', 'Stop session')) return false
+  term.kill()
+  terminals.delete(id)
+  return true
+})
 handle('stop', () => {
-  if (terminals.size && !confirm('Stop this workspace?', 'This stops all three shells and their running processes.', 'Stop terminals')) return false
+  if (terminals.size && !confirm('Stop this workspace?', 'This stops all visible and parked shells and their running processes.', 'Stop terminals')) return false
   stopAll()
   return true
 })

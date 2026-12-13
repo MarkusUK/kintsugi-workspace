@@ -18,7 +18,7 @@ async function launch(path='',fullscreen=false){
 async function startTeam(values){
   if(team)return
   const providers=[values.pane0,values.pane1,values.pane2]
-  const workspace={providers,alive:[true,true,true],terms:[],fits:[],observers:[],pending:[[],[],[]],cwd:values.cwd}
+  const workspace={providers,slots:[0,1,2],boxes:[],alive:[true,true,true],terms:[],fits:[],observers:[],pending:[[],[],[]],cwd:values.cwd}
   team=workspace
   let cwd
   try {cwd=await kin.start(values.cwd,providers,!!values.fullscreen)}
@@ -35,19 +35,23 @@ async function startTeam(values){
     <div class="row">${tool('requestReview','review','Review selected terminal text')}${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Toggle full screen')}${btn('stop','Stop workspace','danger')}</div></div>
     <div class="grid">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
-    ${icon('terminal')}<b>${h(name)}</b><span>0${i+1}</span><span class="state">${team.alive[i]?'Running':'Exited'}</span>${tool('zoom:'+i,'expand','Maximise pane '+(i+1))}</div>
+    ${btn('sessions:'+i,icon('terminal')+' '+h(name)+' · '+(i+1)+' ▾','switcher','Switch session in pane '+(i+1))}<span class="state">${team.alive[i]?'Running':'Exited'}</span>${tool('zoom:'+i,'expand','Maximise pane '+(i+1))}</div>
     <div class="terminal" id="term${i}"></div></article>`).join('')}
     <div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Lower pane width" aria-orientation="vertical"></div>
     <div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div></div>`
   resume()
   work.querySelectorAll('.sizer').forEach(bar=>bindDivider(bar,cwd))
-  providers.forEach((_,i)=>{
+  providers.forEach((_,i)=>installTerminal(i,$('#term'+i)))
+  focusPane(1)
+}
+function installTerminal(i,box){
+    const workspace=team
+    team.boxes[i]=box
     const term=new Terminal({
       fontFamily:'"Cascadia Mono", Consolas, monospace',fontSize:14,lineHeight:1.12,scrollback:10000,
       cursorBlink:true,theme:{background:'#11100f',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799'}
     })
     const fit=new FitAddon.FitAddon()
-    const box=$('#term'+i)
     term.loadAddon(fit)
     term.open(box)
     team.terms[i]=term
@@ -67,18 +71,83 @@ async function startTeam(values){
       if(/[\n\r]/.test(text)){
         event.preventDefault()
         event.stopImmediatePropagation()
-        if(confirm(`Paste multiple lines into pane ${i+1}?\n\n${text.slice(0,1000)}`))term.paste(text)
+        if(confirm(`Paste multiple lines into session ${i+1}?\n\n${text.slice(0,1000)}`))term.paste(text)
       }
     },true)
     const observer=new ResizeObserver(()=>{if(box.clientWidth&&box.clientHeight)fit.fit()})
     observer.observe(box)
-    team.observers.push(observer)
+    team.observers[i]=observer
     fit.fit()
     kin.resize(i,term.cols,term.rows)
     team.pending[i].forEach(chunk=>term.write(chunk))
     team.pending[i]=[]
-  })
-  focusPane(1)
+}
+
+function sessionMenu(slot){
+  const current=team.slots[slot]
+  const line=id=>h(team.providers[id])+' · '+(id+1)
+  const available=team.providers.map((name,id)=>{
+    if(!name||id===current)return ''
+    const visible=team.slots.indexOf(id)
+    const info=visible===-1?'Parked':'Pane '+(visible+1)
+    return '<div class="scope">'+btn('attach:'+slot+','+id,line(id)+' · '+info+(team.alive[id]?'':' · exited'),'plain')+
+      (visible===-1?btn('end:'+slot+','+id,team.alive[id]?'Stop':'Discard','danger'):'')+'</div>'
+  }).join('')
+  show('Pane '+(slot+1)+' · '+line(current),
+    '<p>Switch with a visible pane or resume a parked session. Parked sessions keep running and share the same files.</p>'+
+    available+'<form id="newSession"><label>Start a fresh session<select name="command">'+
+    commands.map(c=>option(c,c)).join('')+'</select></label><button class="cta">Park current and start</button></form>')
+  $('#newSession').onsubmit=event=>{
+    event.preventDefault()
+    event.stopPropagation()
+    const button=event.target.querySelector('button')
+    if(button.disabled)return
+    button.disabled=true
+    newSession(slot,event.target.elements.command.value).catch(report).finally(()=>button.disabled=false)
+  }
+}
+async function newSession(slot,command){
+  const id=team.providers.length
+  team.pending[id]=[]
+  team.alive[id]=true
+  try{
+    if(!await kin.newSession(id,command))return
+    team.providers[id]=command
+  }finally{
+    if(!team.providers[id])team.alive[id]=false
+  }
+  const box=document.createElement('div')
+  box.className='terminal'
+  box.id='term'+id
+  team.boxes[id]=box
+  attachSession(slot,id)
+  installTerminal(id,box)
+  focusPane(slot)
+}
+function attachSession(slot,id){
+  const other=team.slots.indexOf(id)
+  const old=team.slots[slot]
+  team.boxes[old].remove()
+  if(other!==-1)team.slots[other]=old
+  team.slots[slot]=id
+  for(const index of [slot,other]){
+    if(index===-1)continue
+    const session=team.slots[index]
+    const pane=work.querySelectorAll('article')[index]
+    pane.append(team.boxes[session])
+    pane.querySelector('.switcher').innerHTML=icon('terminal')+' '+h(team.providers[session])+' · '+(session+1)+' ▾'
+    pane.querySelector('.state').textContent=team.alive[session]?'Running':'Exited'
+  }
+  modal.close()
+  focusPane(slot)
+}
+async function endSession(slot,id){
+  if(team.slots.includes(id)||!await kin.endSession(id))return
+  team.alive[id]=false
+  team.observers[id].disconnect()
+  team.terms[id].dispose()
+  for(const list of [team.providers,team.terms,team.observers,team.fits,team.boxes])delete list[id]
+  sessionMenu(slot)
 }
 function resume(){
   modal.close()
@@ -89,14 +158,14 @@ function resume(){
 function focusPane(i){
   active=i
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===i))
-  team?.terms[i]?.focus()
+  team?.terms[team.slots[i]]?.focus()
 }
 function maximise(i){
   zoom=zoom===i?-1:i
   work.classList.toggle('solo',zoom!==-1)
   work.querySelectorAll('article').forEach((a,j)=>{
     a.hidden=zoom!==-1&&zoom!==j
-    a.querySelector('.strip button').outerHTML=tool('zoom:'+j,zoom===j?'small':'expand',zoom===j?'Restore split':'Maximise pane '+(j+1))
+    a.querySelector('.strip button:last-child').outerHTML=tool('zoom:'+j,zoom===j?'small':'expand',zoom===j?'Restore split':'Maximise pane '+(j+1))
   })
   focusPane(i)
 }
@@ -139,17 +208,20 @@ async function terminalAction(type,arg){
       break
     }
     case 'resume':return resume()
+    case 'sessions':return sessionMenu(Number(arg))
+    case 'attach':return attachSession(...arg.split(',').map(Number))
+    case 'end':return endSession(...arg.split(',').map(Number))
     case 'zoom':return maximise(Number(arg))
     case 'fullscreen':return kin.fullscreen()
     case 'immersive':work.classList.toggle('immersive');focusPane(active);break
     case 'requestReview':{
-      const excerpt=team.terms[active]?.getSelection()||''
+      const excerpt=team.terms[team.slots[active]]?.getSelection()||''
       if(!excerpt)return toast('Select a passage in the active pane first.')
       if(excerpt.length>20000)return toast('Select up to 20,000 characters.')
       navigate('reviews')
       setProject(teamProject())
       render()
-      reviewDraft({excerpt,source:team.providers[active]+' · pane '+(active+1)})
+      reviewDraft({excerpt,source:team.providers[team.slots[active]]+' · session '+(team.slots[active]+1)+' · pane '+(active+1)})
       break
     }
     case 'history':{
@@ -192,7 +264,7 @@ kin.output(({id,data})=>{
 kin.exit(({id,exitCode})=>{
   if(!team)return
   team.alive[id]=false
-  const status=$(`[data-pane="${id}"] .state`)
+  const status=$(`[data-pane="${team.slots.indexOf(id)}"] .state`)
   if(status)status.textContent=`Exited · ${exitCode}`
   if(page==='dashboard')render()
 })

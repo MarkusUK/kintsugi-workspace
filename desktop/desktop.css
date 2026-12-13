@@ -140,3 +140,7 @@ dialog .heading{overflow-wrap:anywhere}
 .memoGrid .muted{font-size:13px;margin:22px 0 12px}
 .memoGrid label{margin:0}
 .memoGrid h3{margin:10px 0;font:24px var(--serif)}
+
+.strip .switcher{font-size:12px;gap:6px}
+#workspace .bar .row{flex-wrap:nowrap}
+.bar strong,.bar>.muted{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}

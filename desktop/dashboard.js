@@ -88,7 +88,13 @@ async function change(action,payload,message){
     toast(message)
   }finally{saving=false}
 }
+function logStatus(){
+  return online?(data.managed?'Managed by Workspace':'Connected to an external Log service'):'Waiting for Log'
+}
 function updateConnection(){
+  if($('#logStatus'))$('#logStatus').textContent=logStatus()
+  if($('#logAddress'))$('#logAddress').textContent=data.address||''
+  if($('#logFolder'))$('#logFolder').textContent=data.dataDir||''
   const node=$('#connection')
   if(!node)return
   node.classList.toggle('offline',!online)
@@ -179,6 +185,31 @@ function repositories(){
     <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${r.repoPath?btn('launch:'+data.repos.indexOf(r),'Open workspace','link'):''}</div>`).join('')+
     button('page:settings','Manage scan folders','settings','link')
 }
+let background={}
+function trayHint(){
+  if(background.trayError)return background.trayError
+  return background.runInTray?
+    'Closing the window keeps Log available. Open Kin or quit from the gold tray icon. Running shells require confirmation.':
+    'Closing the window quits Kin. Agents can still log offline with klog.'
+}
+function loginHint(){
+  return background.runInTray?'At sign-in, start quietly in the tray.':'At sign-in, show the dashboard.'
+}
+async function changeBackground(input){
+  const controls=document.querySelectorAll('[data-background]')
+  controls.forEach(el=>el.disabled=true)
+  try{
+    background=await kin.background(input.dataset.background,input.checked)
+    toast('Windows preferences saved')
+  }finally{
+    for(const el of controls){
+      el.disabled=false
+      el.checked=background[el.dataset.background]
+    }
+    if($('#trayHint'))$('#trayHint').textContent=trayHint()
+    if($('#loginHint'))$('#loginHint').textContent=loginHint()
+  }
+}
 function settings(){
   const s=data.settings
   return titleRow('Settings')+`<div class="settings"><section class="panel"><h2>Repository discovery</h2>${s?`
@@ -188,10 +219,15 @@ function settings(){
     <label><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
     <label><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
     <button class="cta">Save and rescan</button></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>
-    <section class="panel"><h2>Kintsugi Log</h2><p>${online?'Connected':'Offline'} · ${h(data.address)}</p>
-    <p>${data.managed?'Started by this app':'External service'}</p><code>${h(data.dataDir)}</code>
-    <p>Changes apply to your shared local Log settings.</p>${btn('refresh','Check connection','link')}
-    <h2>Agent setup</h2><p>Keep your existing klog or MCP instructions. On a new machine, run <code>npm run setup</code> from the project folder to preview setup.</p></section></div>`
+    <section class="panel windows"><h2>Windows</h2>
+    <label><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
+    <p id="trayHint">${h(trayHint())}</p>
+    <label><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
+    <p id="loginHint">${loginHint()}</p>
+    <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
+    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code>
+    <div class="row">${btn('refresh','Check connection','link')}${btn('quit','Quit Kintsugi','danger')}</div>
+    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installation. Run <code>npm run setup -- --migrate</code> to replace the old global Log tools.</p></section></div>`
 }
 function render(){
   const input=$('main input[type=search]')
@@ -237,6 +273,7 @@ function manual(){
 async function action(value,button){
   const [type,arg]=value.split(':')
   const e=data.entries[Number(arg)]
+  if(type==='quit')return kin.quit()
   if(type==='page')return navigate(arg)
   if(type==='all')return journal()
   if(type==='today')return journal('','',true)
@@ -274,6 +311,7 @@ document.addEventListener('input',event=>{
   if(event.target.matches('main input[type=search]:not(#findMemo)')){query=event.target.value;timeline()}
 })
 document.addEventListener('change',event=>{
+  if(event.target.dataset.background)return changeBackground(event.target).catch(report)
   if(event.target.id==='projectPicker'){
     setProject(projectChoices().get(event.target.value))
     selected=project===inbox?'':projectKey(project)

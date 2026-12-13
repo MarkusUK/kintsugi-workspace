@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "electron .",
+    "tray": "node desktop/tray.js",
     "workspace": "electron . open",
     "log": "node log/server.js",
     "setup": "node setup.js",

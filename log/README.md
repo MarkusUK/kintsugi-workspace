@@ -1,6 +1,6 @@
 # Kintsugi Log
 
-The [Kin desktop app](../README.md) reuses an existing Log service or starts this bundled one. The instructions below are for standalone use. The CLI and MCP server can append offline entries to the shared local JSONL file.
+For [Workspace background mode and migration](../README.md#run-in-the-background-on-windows), use the desktop settings and setup commands in the parent folder. The desktop app reuses an existing Log service or starts this bundled one. The instructions below are for standalone use. The CLI and MCP server can append offline entries to the shared local JSONL file.
 
 ## Agent integrations
 
@@ -24,7 +24,9 @@ Choose one route per task. The global instruction block uses the MCP tool if ava
    ```
    Open **http://127.0.0.1:4789** in your browser.
 
-## Optional startup on Windows login
+## Optional Windows login task for standalone use only
+
+Skip this task if Workspace manages Log. Its Windows startup setting already starts the bundled service.
 
 Use Windows **Task Scheduler** (`Win + R` -> `taskschd.msc`):
 1. Click **Create Basic Task...** -> Name it `KintsugiLog`.

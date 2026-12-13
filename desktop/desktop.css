@@ -145,3 +145,9 @@ dialog .heading{overflow-wrap:anywhere}
 .strip .switcher{font-size:12px;gap:6px}
 #workspace .bar .row{flex-wrap:nowrap}
 .bar strong,.bar>.muted{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+
+.windows label{font-weight:600;margin:16px 0 5px}
+.windows label input{margin-right:6px}
+.windows p{font-size:14px;margin:4px 0 12px}
+.windows .row{margin-top:10px;justify-content:space-between;flex-wrap:wrap}
+.windows .row button{padding-inline:0}

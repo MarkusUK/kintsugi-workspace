@@ -1,0 +1,68 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+
+// The development executable is shared by Electron apps. Include this application's
+// absolute directory and a distinct Run entry so toggling login affects only Kin.
+function loginTarget(app, executable) {
+  return {
+    path: executable,
+    args: [...(app.isPackaged ? [] : [`"${app.getAppPath()}"`]), '--kin-login']
+  }
+}
+
+function preferences(app, executable = process.execPath) {
+  const file = path.join(app.getPath('userData'), 'background.json')
+  let runInTray = true
+  try {
+    runInTray = JSON.parse(fs.readFileSync(file, 'utf8')).runInTray === true
+  } catch (error) {
+    // Keep the window accessible if the saved preference is unreadable.
+    if (error.code !== 'ENOENT') runInTray = false
+  }
+
+  function state() {
+    const login = app.getLoginItemSettings(loginTarget(app, executable))
+    return { runInTray, startWithWindows: login.openAtLogin }
+  }
+
+  function saveTray(value) {
+    if (typeof value !== 'boolean') throw Error('Invalid tray preference.')
+    const tmp = file + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify({runInTray:value}) + '\n', {flush:true})
+    fs.renameSync(tmp, file)
+    runInTray = value
+  }
+
+  function setStartup(value) {
+    if (typeof value !== 'boolean') throw Error('Invalid startup preference.')
+    app.setLoginItemSettings({
+      ...loginTarget(app, executable), name: 'KintsugiWorkspace', openAtLogin: value
+    })
+    if (state().startWithWindows !== value) {
+      throw Error('Windows did not apply this change. Check Startup apps in Windows Settings.')
+    }
+  }
+
+  return {state, saveTray, setStartup}
+}
+
+// A 32px gold disk with the same branching seam as the Kin sidebar.
+function trayIcon(nativeImage) {
+  const size = 32
+  const rgba = Buffer.alloc(size * size * 4)
+  const seams = [[8,3,12,12],[12,12,22,10],[22,10,21,2],[22,10,31,13],
+    [12,12,16,17],[16,17,9,23],[9,23,1,26],[16,17,22,31]]
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    if (Math.hypot(x-15.5,y-15.5)>15.5) continue
+    const dark = seams.some(([a,b,c,d])=>{
+      const u=c-a, v=d-b
+      const t=Math.min(1,Math.max(0,((x-a)*u+(y-b)*v)/(u*u+v*v)))
+      return Math.hypot(x-a-u*t,y-b-v*t)<1
+    })
+    rgba.writeUInt32LE(dark ? 0xff211c17 : 0xffe9c179, (y*size+x)*4)
+  }
+  return nativeImage.createFromBitmap(rgba,{width:size,height:size})
+}
+
+module.exports = {preferences, trayIcon}

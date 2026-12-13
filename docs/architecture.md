@@ -20,7 +20,7 @@ Local host · Electron main + worker processes
  ├─ Message broker ── local inbox and optional MCP adapter
  └─ SQLite ── layouts, decisions, receipts, pending actions
                   │ optional loopback connection
-            Existing Kintsugi Log
+            Kintsugi Log (bundled or external)
 ```
 
 Keep the renderer unprivileged. Use context isolation, sandboxing and a restrictive content policy. Expose specific operations through preload, validate every payload and sender, and scope access to a registered project and pane. Never give rendered Markdown direct Node, filesystem or arbitrary IPC access. Sanitize links and keep raw HTML disabled. Ask before opening external destinations.
@@ -37,7 +37,7 @@ Keep the renderer unprivileged. Use context isolation, sandboxing and a restrict
 
 Keep stable IDs for project, checkout, workspace, pane, session, role, provider thread and turn. A pane references a session. Session records hold the canonical working directory, launch profile, project, actual access, thread or PTY identity and current state. A role is a versioned instruction preset. Resolve effective access against owner policy and verified provider support at launch. Use separate message, activity and approval IDs. Never identify an agent by a pane number or display name.
 
-Move and swap rebind pane references in one transaction. Park detaches rendering and keeps draining bounded output in the running host. Reattach restores the same session. Replace requires an explicit park or stop choice, a new identity and fresh approval checks. After a failed replacement, offer recovery of any parked session. Stopping a recipient invalidates its pending grants. Do not transfer messages, drafts or tool calls to the replacement. Persist layout geometry separately from session liveness. A background host surviving window closure is optional future work.
+Move and swap rebind pane references in one transaction. Park detaches rendering and keeps draining bounded output in the running host. Reattach restores the same session. Replace requires an explicit park or stop choice, a new identity and fresh approval checks. After a failed replacement, offer recovery of any parked session. Stopping a recipient invalidates its pending grants. Do not transfer messages, drafts or tool calls to the replacement. Persist layout geometry separately from session liveness. Tray mode hides the window and keeps the existing host and PTYs alive after confirmation. Quitting ends those sessions. Windows sign-in never recreates them.
 
 Keep high-volume output off dashboard state updates. A toolbar overlay must not resize terminals when it appears. Send final PTY dimensions on split changes, maximise and restore. Preserve active selections and scroll anchors. Test on a real display before counting the desktop target as met.
 
@@ -89,7 +89,9 @@ Approval records bind agent, action, exact arguments, canonical working director
 
 ## Packaging boundary
 
-Target one product with independently runnable components. Consolidate Kintsugi Log only in a dedicated migration after benchmarking, preserving its standalone server, browser dashboard, klog CLI, MCP entry point, existing history and configuration. Compare the installed data path, configurable port, hooks and offline append behaviour before changing packaging. Test a copy of history, verify entry counts and IDs, keep rollback available and never run two competing writers during migration. The prototype leaves the sibling repository and installation alone.
+Workspace owns the lifetime of its bundled Log child. It reuses a healthy external Log service on the configured loopback port and leaves that service running on quit. If no service is listening, the host starts the bundled server and disconnects its IPC channel at shutdown. Dashboard reconnects can recover from service loss. The standalone browser dashboard and server remain available for compatibility.
+
+The [command migration](../README.md#retire-a-previous-log-checkout) replaces the npm link with a packed copy of the Workspace tools. It leaves the history format and location unchanged. The old source directory is retained for rollback. If required, quit Workspace and install the previous commands again from that checkout. Preserve the data folder separately. Any future storage migration requires a verified backup and comparison of counts and entry IDs.
 
 ## Existing Kintsugi Log
 

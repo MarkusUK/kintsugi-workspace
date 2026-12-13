@@ -274,6 +274,7 @@ kin.changed(scheduleRefresh)
 kin.open(args=>launch(args.path,args.fullscreen))
 kin.initial().then(info=>{
   commands=info.commands
+  background=info.background
   data.repos=withFolders([])
   refresh()
   setInterval(refresh,20000)

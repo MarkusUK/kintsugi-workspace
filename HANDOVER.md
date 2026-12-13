@@ -27,9 +27,9 @@ The existing Windows Terminal and psmux arrangement is one Antigravity terminal 
 
 - Choose Electron or an alternative such as Tauri from the benchmark. Keep host and UI contracts independent.
 - Verify installed provider launch commands, structured interfaces, actual read-only controls, thread recovery and supported inbox mechanisms. Terminal-only fallback must remain useful.
-- Measure parking overhead and decide whether a background host should survive window closure. Do not imply that parked sessions survive a host restart.
+- Measure parking overhead while the window is hidden in the tray. Do not imply that parked sessions survive a host restart.
 - Validate the GitHub authorisation flow, resource permissions, Project schema, conditional update behaviour and reconciliation on a disposable repository before enabling writes.
-- Check the installed Log service, configurable port, offline append behaviour and history format. Plan a reversible migration with a copy. Do not operate on existing data during development tests.
+- The [Log command migration](README.md#retire-a-previous-log-checkout) replaces an npm junction with an independent copy and preserves the shared data directory. Do not operate on existing data during development tests.
 - Confirm retention windows and credential storage before persistence. Keep raw transcripts out of Kintsugi storage by default.
 
 Record later changes here with evidence. Keep live credentials and session data out of Git.

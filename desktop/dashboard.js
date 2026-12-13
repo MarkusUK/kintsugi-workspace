@@ -16,12 +16,13 @@ const option = (value, text, selected) => `<option value="${h(value)}" ${value==
 const titleRow = (name, actions='') => `<div class="heading"><h2>${name}</h2><div class="row">${actions}</div></div>`
 const button = (type,text,symbol,cls='plain') => btn(type,(symbol?icon(symbol):'')+text,cls)
 const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
+let logRepos=[]
 let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
 let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
 let showEmpty=true, toastTimer, syncTimer, fingerprint=''
 const openIds = new Set()
 const repo = () => data.repos.find(r=>keyOf(r)===selected)
-const visibleRepos = () => data.repos.filter(r=>r.count || showEmpty)
+const visibleRepos = () => data.repos.filter(r=>r.count || r.added || showEmpty || keyOf(r)===selected)
 function toast(message){
   clearTimeout(toastTimer)
   $('#toast').textContent=message
@@ -59,9 +60,10 @@ async function refresh(){
         if(!index.has(key))index.set(key,{name:entry.repo,repoPath:entry.repoPath,branch:entry.branch,count:0})
         index.get(key).count++
       }
-      data={...snapshot,repos:[...index.values()]}
+      logRepos=[...index.values()]
+      data={...snapshot,repos:withFolders(logRepos)}
       fingerprint=signature
-      if(selected&&!repo())selected=''
+      if(selected&&!repo()&&page!=='project')selected=''
       if(page!=='settings'||!$('#settingsForm')||!previous)render()
       else sidebar()
     }else updateConnection()
@@ -96,7 +98,7 @@ function updateConnection(){
 function sidebar(){
   $('aside').innerHTML=`${logo}<div id="connection" class="status"></div><nav>${Object.entries(pages).map(([id,[symbol,name]])=>
     btn('page:'+id,icon(symbol)+name,id===page?'current':'')).join('')}</nav>
-    <div class="projects"><small>Projects</small>${tool('browse','plus','Choose workspace folder')}</div>
+    <div class="projects"><small>Projects</small>${tool('addProject','plus','Add local project')}</div>
     <div class="shortcuts">${visibleRepos().slice(0,8).map(r=>btn('repo:'+data.repos.indexOf(r),icon('folder')+`<span>${h(r.name)}</span>`,keyOf(r)===selected?'current':'',r.repoPath||r.name)).join('')}
     ${visibleRepos().length>8?btn('page:repositories','All repositories '+icon('right'),'link'):''}</div>
     <div class="foot">${btn('refresh',icon('reset')+' Refresh')}${tool('page:settings','settings','Settings')}</div>`
@@ -171,7 +173,7 @@ function timeline(){
   }).join('')||emptyState()
 }
 function repositories(){
-  return titleRow('Repositories',btn('empty',showEmpty?'Hide empty':'Show empty')+button('scan','Rescan','reset')+button('browse','Open folder','folder','cta'))+
+  return titleRow('Repositories',btn('empty',showEmpty?'Hide empty':'Show empty')+button('scan','Rescan','reset')+button('addProject','Add folder','plus','cta'))+
     `<p class="muted">${data.scanStatus?.discoveredCount??0} discovered · ${data.repos.length} including log history</p>`+
     visibleRepos().map(r=>`<div class="registry">${btn('repo:'+data.repos.indexOf(r),`${icon('folder')}<span><strong>${h(r.name)}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
     <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${r.repoPath?btn('launch:'+data.repos.indexOf(r),'Open workspace','link'):''}</div>`).join('')+
@@ -205,12 +207,13 @@ function render(){
     box.setSelectionRange(...cursor)
   }
 }
-function navigate(id){
-  if(id==='workspace')return launch()
+function navigate(id,filtered=false){
+  if(id==='workspace')return launch(features[page]&&project.repoPath&&!team?project.repoPath:'')
   modal.close()
   $('#workspace').hidden=true
   $('#shell').hidden=false
-  if(features[id]&&!features[page])setProject(repo()||teamProject())
+  if(id==='activity'&&!filtered&&features[page])return journal(project===inbox?'':projectKey(project))
+  if(id!=='project'&&features[id]&&!features[page])setProject(repo()||teamProject())
   page=id
   render()
   window.scrollTo(0,0)
@@ -218,7 +221,7 @@ function navigate(id){
 function journal(key='',author='',todayFilter=false){
   selected=key; agent=author; dayOnly=todayFilter; pinned=false; query=''; expanded=false
   openIds.clear()
-  navigate('activity')
+  navigate('activity',true)
 }
 function manual(){
   const r=repo()
@@ -238,8 +241,9 @@ async function action(value,button){
   if(type==='all')return journal()
   if(type==='today')return journal('','',true)
   if(type==='agent')return journal('',decodeURIComponent(arg))
-  if(type==='repo')return journal(keyOf(data.repos[arg]))
-  if(type==='entry'){journal();openIds.add(e.id);timeline();$('#timeline [aria-expanded=true]')?.scrollIntoView({block:'center'});return}
+  if(type==='repo')return openProject(data.repos[arg])
+  if(type==='addProject')return addProject()
+  if(type==='entry'){journal(page==='project'?selected:'');openIds.add(e.id);timeline();$('#timeline [aria-expanded=true]')?.scrollIntoView({block:'center'});return}
   if(type==='refresh'){fingerprint='';return refresh()}
   if(type==='new')return manual()
   if(type==='scan')return change('scan',{},'Repository list refreshed')
@@ -272,6 +276,7 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',event=>{
   if(event.target.id==='projectPicker'){
     setProject(projectChoices().get(event.target.value))
+    selected=project===inbox?'':projectKey(project)
     render()
   }
   if(event.target.id==='repo'){selected=event.target.value;render()}

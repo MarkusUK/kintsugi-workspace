@@ -1,5 +1,33 @@
 'use strict'
 // The working set belongs to this desktop profile. Logs and terminal output never enter it automatically.
+const folderList=()=>JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
+function withFolders(repos){
+  const all=new Map(repos.map(r=>[keyOf(r),r]))
+  const pinned=folderList().map(repoPath=>{
+    const folder={repoPath,name:projectName(repoPath),count:0}
+    const key=keyOf(folder)
+    const row=all.get(key)||folder
+    all.delete(key)
+    return {...row,added:true}
+  })
+  return [...pinned,...all.values()]
+}
+function saveFolders(list){
+  localStorage.setItem('kin.folders.v1',JSON.stringify(list))
+  data.repos=withFolders(logRepos)
+}
+async function addProject(){
+  const repoPath=await kin.folder()
+  if(!repoPath)return
+  const key=keyOf({repoPath})
+  saveFolders([repoPath,...folderList().filter(path=>keyOf({repoPath:path})!==key)])
+  openProject(data.repos[0])
+}
+function openProject(row){
+  selected=keyOf(row)
+  setProject(row)
+  navigate('project')
+}
 const inbox={name:'Personal inbox',repoPath:''}
 const projectKey=p=>p===inbox?'inbox':keyOf(p)
 let project=inbox
@@ -58,4 +86,38 @@ const fieldId=row=>`<input type="hidden" name="record" value="${h(row?.id)}">`
 function required(value){
   if(!value.trim())throw Error('Fill in the required fields.')
   return value.trim()
+}
+
+function projectView(){
+  const row=repo()||project
+  const entries=data.entries.filter(e=>keyOf(e)===selected)
+  const notes=items('memory').sort((a,b)=>Number(b.pinned)-Number(a.pinned))
+  const sessions=team&&keyOf(teamProject())===selected?team.alive.filter(Boolean).length:0
+  const summaries=[['Open local tasks',items('board').filter(r=>r.stage!=='Done').length,'board'],
+    ['Review requests',items('reviews').length,'reviews'],['Notes',notes.length,'memory']]
+  return titleRow(h(row.name),button('projectLog','View log','log')+
+    (row.repoPath?button('openProject',sessions?'Return to workspace':'Open workspace','desk','cta'):''))+
+    '<div class="scope"><span class="muted">'+h(row.repoPath||'History only')+' · '+h(row.branch||'No recorded branch')+
+    ' · '+sessions+' sessions running</span>'+(row.added?btn('forgetFolder','Remove shortcut','link'):'')+'</div>'+
+    '<div class="metrics">'+summaries.map(([name,n,id])=>btn('page:'+id,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+
+    '<div class="lower"><section>'+titleRow('Project activity',button('new','Log entry','plus'))+
+    (entries.slice(0,8).map(e=>btn('entry:'+data.entries.indexOf(e),badge(e.agent)+'<span><strong>'+h(e.title)+'</strong><span class="muted">'+h(label(e.agent))+
+      '</span></span><time>'+day(e.timestamp)+'</time>'+icon('next'),'entryLink')).join('')||'<p class="muted">No entries for this folder yet.</p>')+
+    '</section><section>'+titleRow('Project memory',btn('page:memory','All notes','link'))+
+    (notes.slice(0,3).map(n=>btn('projectNote:'+n.id,'<strong>'+h(n.title)+'</strong><span class="excerpt">'+h(n.body)+'</span>','hint')).join('')||
+      '<p class="muted">No notes for this project.</p>')+'</section></div>'
+}
+features.project={
+  view:projectView,forms:{},
+  actions:{
+    openProject:()=>launch(project.repoPath),
+    projectLog:()=>journal(selected),
+    projectNote:id=>{navigate('memory');memoForm(item(id))},
+    forgetFolder:()=>{
+      saveFolders(folderList().filter(path=>keyOf({repoPath:path})!==selected))
+      selected=''
+      navigate('repositories')
+      toast('Shortcut removed. Files, history and scans are unchanged.')
+    }
+  }
 }

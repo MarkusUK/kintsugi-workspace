@@ -272,6 +272,7 @@ kin.changed(scheduleRefresh)
 kin.open(args=>launch(args.path,args.fullscreen))
 kin.initial().then(info=>{
   commands=info.commands
+  data.repos=withFolders([])
   refresh()
   setInterval(refresh,20000)
   if(info.launch)launch(info.launch.path,info.launch.fullscreen)

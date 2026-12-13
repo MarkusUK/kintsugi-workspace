@@ -2,7 +2,7 @@
 const h = value => escapeText(String(value ?? ''))
 const pages = {
   dashboard:['grid','Dashboard'], workspace:['desk','Workspace'], activity:['log','Activity'],
-  repositories:['folder','Repositories'], board:['board','Task board'], reviews:['review','Reviews'],
+  repositories:['folder','Repositories'], board:['board','Task board'],
   memory:['book','Memory'], settings:['settings','Settings']
 }
 const features = {}
@@ -16,7 +16,7 @@ const option = (value, text, selected) => `<option value="${h(value)}" ${value==
 const titleRow = (name, actions='') => `<div class="heading"><h2>${name}</h2><div class="row">${actions}</div></div>`
 const button = (type,text,symbol,cls='plain') => btn(type,(symbol?icon(symbol):'')+text,cls)
 const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
-let logRepos=[]
+let logRepos=[], appVersion=''
 let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
 let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
 let showEmpty=true, toastTimer, syncTimer, fingerprint=''
@@ -63,7 +63,7 @@ async function refresh(){
       logRepos=[...index.values()]
       data={...snapshot,repos:withFolders(logRepos)}
       fingerprint=signature
-      if(selected&&!repo()&&page!=='project')selected=''
+      if(selected&&!repo()&&page!=='project'&&!(team&&selected===keyOf(teamProject())))selected=''
       if(previous&&((page==='settings'&&$('#settingsForm'))||page==='memory'))sidebar()
       else render()
     }else updateConnection()
@@ -118,20 +118,43 @@ function fitShortcuts(){
   box.innerHTML=shortcuts.map(r=>{
     const index=data.repos.indexOf(r)
     const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name)+'</span>','projectName',r.repoPath||r.name)
-    const start=r.repoPath?tool('launch:'+index,'desk','Open workspace for '+r.name):''
+    const w=workspaceFor(r.repoPath)
+    const count=w?.alive.filter(Boolean).length||0
+    const status=count?' · '+count+' running terminal'+(count===1?'':'s'):''
+    const title=(w?'Return to workspace for ':'Open workspace for ')+r.name+status
+    const start=r.repoPath?btn('launch:'+index,icon('desk'),'tool'+(count?' liveWorkspace':''),title):''
     return '<div class="shortcut '+(keyOf(r)===selected?'current':'')+'">'+open+start+'</div>'
   }).join('')
 }
+function refreshWorkspaceIndicators(){
+  const box=$('.shortcuts')
+  if(!box)return
+  delete box.dataset.rows
+  fitShortcuts()
+}
 const shortcutObserver=new ResizeObserver(fitShortcuts)
+const shell=$('#shell')
+shell.classList.toggle('collapsed',localStorage.getItem('kin.sidebarCollapsed')==='true')
+function toggleSidebar(){
+  const collapsed=shell.classList.toggle('collapsed')
+  try{localStorage.setItem('kin.sidebarCollapsed',String(collapsed))}
+  catch{toast('Could not save sidebar preference.')}
+  sidebar()
+  if(page==='workspace')focusPane(team.active)
+  else $('aside [data-action=toggleSidebar]').focus({preventScroll:true})
+}
 function sidebar(){
   shortcutObserver.disconnect()
-  $('aside').innerHTML=`${logo}<button type="button" data-action="refresh" id="connection" class="status" aria-label="Refresh activity"></button>
+  const collapsed=shell.classList.contains('collapsed')
+  $('aside').innerHTML=`<div class="sidebarHead">${logo}${tool('toggleSidebar','menu',collapsed?'Show sidebar':'Collapse sidebar')}</div>
+    <button type="button" data-action="refresh" id="connection" class="status" aria-label="Refresh activity"></button>
     <nav>${Object.entries(pages).map(([id,[symbol,name]])=>
-    btn('page:'+id,icon(symbol)+name,id===page?'current':'')).join('')}</nav>
+    btn('page:'+id,icon(symbol)+'<span>'+name+'</span>',id===page?'current':'',collapsed?name:'')).join('')}</nav>
     <div class="projects"><small>Projects</small>
     <button id="allProjects" data-action="page:repositories" class="link" hidden>All ${visibleRepos().length}</button>
     ${tool('addProject','plus','Add local project')}</div>
-    <div class="shortcuts"></div>`
+    <div class="shortcuts"></div>
+    <div class="versionStrip">Kintsugi <span>v${h(appVersion)}</span></div>`
   updateConnection()
   fitShortcuts()
   shortcutObserver.observe($('.shortcuts'))
@@ -154,12 +177,15 @@ function dashboard(){
     ['Total entries',data.entries.length,'book','all'],['Repositories',data.repos.length,'folder','page:repositories']]
   return hero(`Good ${greeting}<span>.</span>`,`${active} project${active===1?'':'s'} with logged work · ${byAgent.size} agent${byAgent.size===1?'':'s'} in history`,
     now.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'}))+
-    titleRow('Overview',button('new','Log entry','plus')+button('page:workspace',team?'Return to workspace':'Open workspace','desk','cta'))+
+    titleRow('Overview',button('new','Log entry','plus')+button('addWorkspace','Open workspace','desk','cta'))+
     `<div class="metrics">${summaries.map(([name,n,s,a])=>btn(a,`${icon(s)}<span>${name}</span><b>${n}</b>${icon('arrow')}`)).join('')}</div>
     <div class="lower"><section>${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
     ${recent.map(e=>btn('entry:'+data.entries.indexOf(e),`${badge(e.agent)}<span><strong>${h(e.title)}</strong><span class="muted">${h(e.repo)} · ${h(label(e.agent))} ${h(e.model)}</span></span><time>${day(e.timestamp)===today()?clock(e.timestamp):day(e.timestamp)}</time>${icon('next')}`,'entryLink')).join('')||emptyState()}</section>
     <section>${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}
-    ${titleRow('Workspace')}${team?btn('page:workspace',`<strong>${h(projectName(team.cwd))}</strong><span>${team.alive.filter(Boolean).length} terminals running</span>`,'hint'):btn('page:workspace','Choose a project to start three PowerShell sessions.','hint')}</section></div>`
+    ${titleRow('Workspaces')}${teams.size?[...teams.values()].map(w=>{
+      const count=w.alive.filter(Boolean).length
+      return btn('resume:'+w.id,`<strong>${h(projectName(w.cwd))}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint')
+    }).join(''):btn('page:workspace','Choose a project to start a workspace.','hint')}</section></div>`
 }
 function emptyState(){
   if(!online)return '<p class="empty">No cached entries. Check the Log service or retry.</p>'
@@ -170,9 +196,10 @@ let dayOnly=false
 function activity(){
   const list=[...new Set(data.entries.map(e=>e.agent))]
   const picker=repo()
+  const workspaceOption=!picker&&team&&selected===keyOf(teamProject())?option(selected,team.cwd,selected):''
   return titleRow('Activity journal',button('new','Log entry','plus','cta'))+
     `<div class="controls"><input type="search" placeholder="Search work, branches, files…" aria-label="Search activity" value="${h(query)}">
-    <select id="repo" aria-label="Repository">${option('','All repositories')}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
+    <select id="repo" aria-label="Repository">${option('','All repositories')}${workspaceOption}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
     <select id="agent" aria-label="Agent">${option('','All agents')}${list.map(a=>option(a,label(a),agent)).join('')}</select></div>
     <div class="row filters">${button('day','Today','clock',dayOnly?'current':'')}${button('pinned','Pinned','pin',pinned?'current':'')}${btn('expand',expanded?'Collapse all':'Expand all')}${btn('all','Clear filters','link')}<span id="matches"></span></div>
     ${picker?`<div class="scope"><span>${h(picker.repoPath||picker.name)} · ${h(picker.branch)}</span>${picker.repoPath?button('launch:'+data.repos.indexOf(picker),'Open workspace','desk'):''}</div>`:''}
@@ -207,8 +234,15 @@ function timeline(){
 function repositories(){
   return titleRow('Repositories',btn('empty',showEmpty?'Hide empty':'Show empty')+button('scan','Rescan','reset')+button('addProject','Add folder','plus','cta'))+
     `<p class="muted">${data.scanStatus?.discoveredCount??0} discovered · ${data.repos.length} including log history</p>`+
-    visibleRepos().map(r=>`<div class="registry">${btn('repo:'+data.repos.indexOf(r),`${icon('folder')}<span><strong>${h(r.name)}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
-    <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${r.repoPath?btn('launch:'+data.repos.indexOf(r),'Open workspace','link'):''}</div>`).join('')+
+    visibleRepos().map(r=>{
+      const index=data.repos.indexOf(r)
+      const w=workspaceFor(r.repoPath)
+      const count=w?.alive.filter(Boolean).length||0
+      const status=w?`<span class="repoStatus${count?' running':''}">${count?count+' terminal'+(count===1?'':'s')+' running':'Open · all exited'}</span>`:''
+      const open=w?btn('resume:'+w.id,'Return to workspace','link'):r.repoPath?btn('launch:'+index,'Open workspace','link'):''
+      return `<div class="registry">${btn('repo:'+index,`${icon('folder')}<span><strong>${h(r.name)}${status}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
+        <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${open}</div>`
+    }).join('')+
     button('page:settings','Manage scan folders','settings','link')
 }
 let background={}
@@ -258,6 +292,7 @@ function settings(){
     <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section></div>`
 }
 function render(){
+  if(page==='workspace')return sidebar()
   const input=$('main input[type=search]')
   const cursor=document.activeElement===input&&input?[input.selectionStart,input.selectionEnd]:null
   sidebar()
@@ -272,13 +307,13 @@ function render(){
   }
 }
 function navigate(id,filtered=false){
-  if(id==='workspace')return launch()
+  if(id==='workspace')return team?resume():launch()
   modal.close()
-  $('#workspace').hidden=true
-  $('#shell').hidden=false
+  leaveWorkspace()
   if(id==='activity'&&!filtered&&features[page])return journal(project===inbox?'':projectKey(project))
   if(id!=='project'&&features[id]&&!features[page])setProject(repo()||teamProject())
   page=id
+  if(page==='board')openIssueBoard()
   render()
   window.scrollTo(0,0)
 }
@@ -302,6 +337,7 @@ async function action(value,button){
   const [type,arg]=value.split(':')
   const e=data.entries[Number(arg)]
   if(type==='quit')return kin.quit()
+  if(type==='toggleSidebar')return toggleSidebar()
   if(type==='page')return navigate(arg)
   if(type==='all')return journal()
   if(type==='today')return journal('','',true)
@@ -343,6 +379,7 @@ document.addEventListener('change',event=>{
   if(event.target.id==='projectPicker'){
     setProject(projectChoices().get(event.target.value))
     selected=project===inbox?'':projectKey(project)
+    if(page==='board')openIssueBoard()
     render()
   }
   if(event.target.id==='repo'){selected=event.target.value;render()}

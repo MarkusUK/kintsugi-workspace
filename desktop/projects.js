@@ -31,7 +31,7 @@ function openProject(row){
 const inbox={name:'Personal inbox',repoPath:''}
 const projectKey=p=>p===inbox?'inbox':keyOf(p)
 let project=inbox
-const teamProject=()=>team&&{name:projectName(team.cwd),repoPath:team.cwd}
+const teamProject=(w=team)=>w&&{name:projectName(w.cwd),repoPath:w.cwd}
 function setProject(value){
   project=value||inbox
 }
@@ -43,7 +43,7 @@ function records(){
 function projectChoices(){
   const projects=new Map([['inbox',inbox]])
   for(const row of records())projects.set(row.scope,row.project)
-  for(const r of [...data.repos,teamProject(),project].filter(Boolean))projects.set(projectKey(r),r)
+  for(const r of [...data.repos,...[...teams.values()].map(teamProject),project].filter(Boolean))projects.set(projectKey(r),r)
   return projects
 }
 function projectHeader(info){
@@ -92,14 +92,18 @@ function projectView(){
   const row=repo()||project
   const entries=data.entries.filter(e=>keyOf(e)===selected)
   const notes=items('memory').sort((a,b)=>Number(b.pinned)-Number(a.pinned))
-  const sessions=team&&keyOf(teamProject())===selected?team.alive.filter(Boolean).length:0
+  const workspace=workspaceFor(row.repoPath)
+  const sessions=workspace?workspace.alive.filter(Boolean).length:0
   const summaries=[['Open local tasks',items('board').filter(r=>r.stage!=='Done').length,'board'],
-    ['Review requests',items('reviews').length,'reviews'],['Notes',notes.length,'memory']]
+    ['Notes',notes.length,'memory']]
   return titleRow(h(row.name),button('projectLog','View log','log')+
-    (row.repoPath?button('openProject',sessions?'Return to workspace':'Open workspace','desk','cta'):''))+
+    (row.repoPath?button('powershell','Open PowerShell window','terminal'):'')+
+    (row.repoPath?button('openProject',workspace?'Return to workspace':'Open workspace','desk','cta'):''))+
     '<div class="scope"><span class="muted">'+h(row.repoPath||'History only')+' · '+h(row.branch||'No recorded branch')+
-    ' · '+sessions+' sessions running</span>'+(row.added?btn('forgetFolder','Remove shortcut','link'):'')+'</div>'+
-    '<div class="metrics">'+summaries.map(([name,n,id])=>btn('page:'+id,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+
+    ' · '+sessions+' session'+(sessions===1?'':'s')+' running</span><div class="row projectLinks">'+
+    (row.repoPath?button('projectGithub','Open on GitHub','arrow','link'):'')+
+    (row.added?btn('forgetFolder','Remove shortcut','link'):'')+'</div></div>'+
+    '<div class="metrics pair">'+summaries.map(([name,n,id])=>btn('page:'+id,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+
     '<div class="lower"><section>'+titleRow('Project activity',button('new','Log entry','plus'))+
     (entries.slice(0,8).map(e=>btn('entry:'+data.entries.indexOf(e),badge(e.agent)+'<span><strong>'+h(e.title)+'</strong><span class="muted">'+h(label(e.agent))+
       '</span></span><time>'+day(e.timestamp)+'</time>'+icon('next'),'entryLink')).join('')||'<p class="muted">No entries for this folder yet.</p>')+
@@ -111,6 +115,7 @@ features.project={
   view:projectView,forms:{},
   actions:{
     openProject:()=>launch(project.repoPath),
+    projectGithub:()=>kin.projectGithub(project.repoPath),
     projectLog:()=>journal(selected),
     projectNote:id=>{navigate('memory');memoForm(item(id))},
     forgetFolder:()=>{

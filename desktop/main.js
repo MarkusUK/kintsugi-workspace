@@ -4,12 +4,16 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { LogClient } = require('./log-client')
+const github = require('./github')
 const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
-const commands = ['PowerShell', 'codex', 'claude', 'gemini', 'agy']
-const terminals = new Map()
+const { providers, shellOptions } = require('./providers')
+const commands = providers()
+const workspaces = new Map()
+const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
 const { preferences, trayIcon } = require('./background')
-let window, workspacePath, tray, background, quitting = false
+let window, tray, background, quitting = false
+let firstShow = true
 let trayError = ''
 let initial = launchOptions(process.argv, process.cwd())
 
@@ -42,14 +46,15 @@ function confirm(message, detail, accept) {
   }) === 1
 }
 
-function spawnPane(id, cwd, command) {
-  const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const args = ['-NoLogo']
-  if (command !== 'PowerShell') args.push('-NoExit', '-Command', command)
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) {
-    if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$)/i.test(key)) delete env[key]
-  }
+const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+function workspaceDirectory(folder) {
+  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw Error('Choose a directory.')
+  const cwd = fs.realpathSync(folder)
+  if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a directory.')
+  return cwd
+}
+function spawnPane({workspace, cwd, terminals}, id, command) {
+  const {args, env} = shellOptions(commands.get(command))
   const term = require('node-pty').spawn(shell, args, {
     cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
   })
@@ -57,7 +62,7 @@ function spawnPane(id, cwd, command) {
   let queue = '', timer
   function flush() {
     timer = null
-    if (terminals.get(id) === term && queue) send('pty:data', { id, data: queue })
+    if (terminals.get(id) === term && queue) send('pty:data', { workspace, id, data: queue })
     queue = ''
   }
   term.onData(chunk => {
@@ -70,11 +75,11 @@ function spawnPane(id, cwd, command) {
     if (terminals.get(id) !== term) return
     flush()
     terminals.delete(id)
-    send('pty:exit', { id, exitCode })
+    send('pty:exit', { workspace, id, exitCode })
   })
 }
-function stopAll() {
-  workspacePath = null
+function stopWorkspace({workspace, terminals}) {
+  workspaces.delete(workspace)
   for (const [id, term] of terminals) {
     terminals.delete(id)
     try { term.kill() } catch {}
@@ -82,6 +87,10 @@ function stopAll() {
 }
 function restoreWindow() {
   if (!window || window.isDestroyed()) return
+  if (firstShow) {
+    firstShow = false
+    window.maximize()
+  }
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
@@ -118,22 +127,22 @@ function backgroundSettings() {
 function onClose(event) {
   if (!quitting && tray) {
     event.preventDefault()
-    if (terminals.size && !confirm('Keep sessions running in the tray?',
-      terminals.size + ' running sessions, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
+    if (running() && !confirm('Keep sessions running in the tray?',
+      running() + ' running sessions across all workspaces, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
       'Keep running')) return
     window.hide()
     return
   }
-  if (terminals.size) {
+  if (running()) {
     if (!window.isVisible()) restoreWindow()
-    if (!confirm('End running shells and exit?', terminals.size + ' running terminal sessions will be stopped.', 'Stop and exit')) {
+    if (!confirm('End running shells and exit?', running() + ' running terminal sessions across all workspaces will be stopped.', 'Stop and exit')) {
       event.preventDefault()
       quitting = false
       return
     }
   }
   quitting = true
-  stopAll()
+  for (const w of workspaces.values()) stopWorkspace(w)
   log.close()
   disableTray()
 }
@@ -147,7 +156,9 @@ function openWindow() {
   }
   const hidden = !!tray && process.argv.includes('kin-login') && !initial
   window = new BrowserWindow({
-    title: 'Kintsugi', show: !hidden, width: 1460, height: 950, minWidth: 860, minHeight: 600,
+    title: 'Kintsugi', show: false, width: 1460, height: 950, minWidth: 860, minHeight: 600,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#1b1916', symbolColor: '#f4efe6', height: 38 },
     backgroundColor: '#121211', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
@@ -155,17 +166,20 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('before-input-event', (event, input) => {
-    if (terminals.size && input.key === 'F5') event.preventDefault()
+    if (workspaces.size && input.key === 'F5') event.preventDefault()
   })
   window.on('close', onClose)
+  window.on('enter-full-screen', () => send('fullscreen:changed', true))
+  window.on('leave-full-screen', () => send('fullscreen:changed', false))
   window.on('show', () => send('log:changed'))
+  if (!hidden) window.once('ready-to-show', restoreWindow)
   window.loadFile(page)
 }
 
 handle('initial', () => {
   const launch = initial
   initial = null
-  return { launch, commands, background:backgroundSettings() }
+  return { launch, version:app.getVersion(), commands:[...commands.keys()], background:backgroundSettings() }
 })
 handle('background:change', (key, value) => {
   if (typeof value !== 'boolean') throw Error('Invalid background preference.')
@@ -184,9 +198,15 @@ handle('background:change', (key, value) => {
 })
 handle('app:quit', () => { setImmediate(() => app.quit()) })
 handle('log:list', () => log.snapshot())
-handle('issues:list', (repo, state, page) => require('./github').publicIssues(repo,state,page))
+handle('issues:origin', github.projectOrigin)
+handle('project:github', async folder => {
+  const slug = await github.projectOrigin(folder)
+  if (!slug) throw Error('No GitHub origin found for this project.')
+  await require('electron').shell.openExternal('https://github.com/' + slug)
+})
+handle('issues:list', (repo, state, page) => github.publicIssues(repo,state,page,github.requestIssues))
 handle('issues:web', (repo, number) => {
-  const url = require('./github').issueURL(repo,number)
+  const url = github.issueURL(repo,number)
   if (confirm('Open GitHub in your browser?', url, 'Open GitHub')) return require('electron').shell.openExternal(url)
 })
 handle('log:change', (op, data) => log.change(op, data))
@@ -197,34 +217,46 @@ handle('folder', async () => {
 handle('copy', text => {
   if (typeof text === 'string') clipboard.writeText(text)
 })
-handle('fullscreen', () => window.setFullScreen(!window.isFullScreen()))
-handle('start', (folder, team, fullscreen) => {
-  if (terminals.size) throw Error('Close the current workspace first.')
-  if (typeof folder !== 'string' || !path.isAbsolute(folder) || !Array.isArray(team) ||
-      team.length !== 3 || !team.every(c => commands.includes(c))) throw Error('Invalid launch configuration')
-  const cwd = fs.realpathSync(folder)
-  if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a directory.')
-  if (!confirm('Start three terminals?', `${cwd}\n\n${team.join('  •  ')}\n\nPowerShell loads your profile. Each session runs with your Windows permissions. Only open trusted folders.`, 'Start terminals')) return false
+handle('fullscreen', value => window.setFullScreen(value === true))
+handle('powershell', async folder => {
+  const cwd = workspaceDirectory(folder)
+  const {env} = shellOptions(commands.get('PowerShell'))
+  // Launch a separate console, independent of Kin’s managed PTYs. The path stays out of the script.
+  const exec = require('node:util').promisify(require('node:child_process').execFile)
+  await exec(shell, ['-NoProfile', '-NonInteractive', '-Command',
+    "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory (Get-Location).Path -WindowStyle Normal -ErrorAction Stop"],
+    {cwd, env, windowsHide:true})
+})
+handle('start', (workspace, folder, team) => {
+  if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
+  if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
+      !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
+  const cwd = workspaceDirectory(folder)
+  const existing = [...workspaces.values()].find(w => w.cwd.toLowerCase() === cwd.toLowerCase())
+  if (existing) return {existing:existing.workspace}
+  const w = {workspace, cwd, paneCount:team.length, terminals:new Map()}
   try {
-    team.forEach((command, id) => spawnPane(id, cwd, command))
+    team.forEach((command, id) => spawnPane(w, id, command))
   } catch (error) {
-    stopAll()
+    stopWorkspace(w)
     throw error
   }
-  workspacePath = cwd
-  if (fullscreen) window.setFullScreen(true)
-  return cwd
+  workspaces.set(workspace, w)
+  return {cwd}
 })
-handle('session:new', (id, command) => {
-  if (!workspacePath || !Number.isSafeInteger(id) || id < 3 || terminals.has(id) ||
-      !commands.includes(command)) throw Error('Invalid session')
-  if (terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run.')
-  if (!confirm('Start another session?', workspacePath + '\n\nWindows PowerShell · ' + command +
+handle('session:new', (workspace, id, command) => {
+  const w = workspaces.get(workspace)
+  if (!w || !Number.isSafeInteger(id) || id < w.paneCount || w.terminals.has(id) ||
+      !commands.has(command)) throw Error('Invalid session')
+  if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
+  if (!confirm('Start another session?', w.cwd + '\n\nWindows PowerShell · ' + command +
       '\nThe previous session stays open. These processes share the checkout and your Windows permissions.', 'Start session')) return false
-  spawnPane(id, workspacePath, command)
+  spawnPane(w, id, command)
   return true
 })
-handle('session:stop', id => {
+handle('session:stop', (workspace, id) => {
+  const terminals = workspaces.get(workspace)?.terminals
+  if (!terminals) throw Error('Unknown workspace')
   const term = terminals.get(id)
   if (!term) return true
   if (!confirm('End session ' + (id + 1) + '?', 'This will stop its shell and any running process.', 'Stop session')) return false
@@ -232,18 +264,20 @@ handle('session:stop', id => {
   terminals.delete(id)
   return true
 })
-handle('stop', () => {
-  if (terminals.size && !confirm('Stop this workspace?', 'This stops all visible and parked shells and their running processes.', 'Stop terminals')) return false
-  stopAll()
+handle('stop', workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) throw Error('Unknown workspace')
+  if (w.terminals.size && !confirm('Stop this workspace?', w.cwd + '\n\nThis stops its visible and parked shells and clears its messages. Other workspaces stay open.', 'Stop terminals')) return false
+  stopWorkspace(w)
   return true
 })
-ipcMain.on('pty:input', (event, id, data) => {
-  if (trusted(event) && typeof data === 'string') terminals.get(id)?.write(data)
+ipcMain.on('pty:input', (event, workspace, id, data) => {
+  if (trusted(event) && typeof data === 'string') workspaces.get(workspace)?.terminals.get(id)?.write(data)
 })
-ipcMain.on('pty:resize', (event, id, cols, rows) => {
+ipcMain.on('pty:resize', (event, workspace, id, cols, rows) => {
   if (trusted(event) && Number.isInteger(cols) && Number.isInteger(rows) &&
       cols >= 2 && rows >= 1 && cols <= 1000 && rows <= 500) {
-    try { terminals.get(id)?.resize(cols, rows) } catch {}
+    try { workspaces.get(workspace)?.terminals.get(id)?.resize(cols, rows) } catch {}
   }
 })
 if (!app.requestSingleInstanceLock()) app.quit()

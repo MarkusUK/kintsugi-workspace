@@ -9,7 +9,6 @@ const icons = {
   folder:'M2 6V4h8l3 3h9v13H2z',
   log:'M3 12h4l3-8 4 16 3-8h4',
   book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
-  review:'M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6',
   right:'M5 12h14m-6-6 6 6-6 6', arrow:'M5 19 19 5M6 5h13v13',
   next:'M9 6l6 6-6 6', close:'M5 5l14 14M5 19 19 5', plus:'M4 12h16M12 4v16',
   expand:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',

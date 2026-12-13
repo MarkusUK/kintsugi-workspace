@@ -2,7 +2,7 @@
   "name": "kintsugi-workspace",
   "version": "0.1.0",
   "private": true,
-  "description": "Kin dashboard and three-pane Windows workspace for Kintsugi Log",
+  "description": "Kin dashboard and multi-pane Windows workspace for Kintsugi Log",
   "main": "desktop/main.js",
   "engines": {
     "node": ">=22.12"

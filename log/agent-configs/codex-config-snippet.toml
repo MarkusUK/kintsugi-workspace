@@ -1,0 +1,5 @@
+# Add to %USERPROFILE%\.codex\config.toml (after running `npm install -g .`)
+
+[mcp_servers.kintsugi-log]
+command = "kintsugi-mcp"
+args = []

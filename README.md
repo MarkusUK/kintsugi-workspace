@@ -1,8 +1,26 @@
 # Kintsugi Workspace
 
-A local Windows workspace for coordinating coding agents across repositories. **Kin is the selected design.** This repository contains an interactive browser prototype, design decisions and implementation specs. Desktop development has not started.
+A local Windows workspace for coordinating coding agents across repositories. **Kin is the selected design.** The early desktop app runs on Windows with Node 22.12+ and Git. Development has been tested with Node 24.
 
-## Open Kin
+## Run the desktop app
+
+```powershell
+npm ci
+npm start
+```
+
+Choose **Workspace**, select a trusted directory and review the three commands before starting. Or run `npm run workspace -- "C:\GitHub\my-repo" --fullscreen` here. From any directory, `& C:\GitHub\kintsugi-workspace\kintsugi.ps1 -Fullscreen` opens the same preview for the current folder. An optional profile shortcut is `function kin { & C:\GitHub\kintsugi-workspace\kintsugi.ps1 -Fullscreen }`. This leaves your existing `agents` command alone.
+
+- **Dashboard and Activity** read the local Kintsugi Log service. Search, filter, pin, annotate, copy, create or delete entries. Shared history and scan settings take effect immediately. Settings and Repositories control discovery.
+- **Workspace** runs three independent Windows PowerShell sessions in one checkout. Choose installed CLI commands per pane, sign in there if needed, drag the dividers or double-click a pane heading to zoom. Alt+Shift+I hides the toolbar. Escape restores the split or toolbar. Click the gold logo to leave shells running while browsing. Closing the app stops the sessions after confirmation. Use only one writer at a time in a shared checkout.
+- **Existing Log installation** needs no setup. Kin reuses the service on 127.0.0.1 port 4789 and leaves it running. If absent, Kin runs the bundled server for the app lifetime. Existing instructions, MCP and `klog` keep working. Offline CLI entries append to `~/.kintsugi-log/entries.jsonl`. Back up this folder before experimenting. The service is local and unencrypted, so avoid logging secrets.
+- **New machine** — run `npm run setup` to preview. Opt in with `npm run setup -- --apply` to globally install the bundled CLI tools if klog is absent and add missing rules for Codex, Gemini and Claude. Existing files are backed up before appending. Restart those agents. Keep the source folder in place for npm's global link. See [Log](log/README.md) for optional MCP, hooks and a standalone service. Use one logging route per task to avoid duplicates.
+- **Isolation** — set both `KINTSUGI_DATA_DIR` and a free `KINTSUGI_PORT` in the same environment for both the server and clients. A running service on the selected port owns the history. Quit Kin before changing ports.
+- **Checks** — `npm test` checks agent setup in a disposable home. `npm run test:smoke` drives the actual Electron window via Playwright using a temporary profile, history, Git repo and three PowerShell sessions. Your usual PowerShell profile runs. No agent CLIs are started.
+
+This is a source build. The broader product specification describes future integrations. The desktop host uses Electron, isolated IPC, xterm.js and node-pty. It has no automatic agent supervision, credential management, worktree isolation or recovery after quitting.
+
+## Open the separate design prototype
 
 Double-click [design/concepts/index.html](design/concepts/index.html) in Explorer. No server, installation or account is required. All projects, GitHub data, terminal output, agents and messages are simulated. Changes stay in this tab until reload.
 
@@ -26,4 +44,4 @@ GitHub owns shared issues and linked Project fields. Kintsugi owns local session
 4. [Milestones and acceptance checks](docs/roadmap.md)
 5. [Handover and decision record](HANDOVER.md)
 
-The next engineering task is a controlled latency benchmark on disposable data. The mock does not measure a real terminal or validate live integrations.
+The controlled latency benchmark is still pending. The mock does not measure a real terminal or validate live integrations.

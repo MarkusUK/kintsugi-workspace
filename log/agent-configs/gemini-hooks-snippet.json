@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "kintsugi-log",
+            "type": "command",
+            "command": "node \"%LOCALAPPDATA%\\KintsugiLog\\hooks\\hook-bridge.js\" --source gemini",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

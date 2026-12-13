@@ -1,7 +1,7 @@
 # Kintsugi product specification
 
 **Agreed direction · 12 December 2026**  
-Kintsugi is a local, single-user Windows application for managing coding agents. Kin is the selected interface. The [offline prototype](../design/concepts/index.html) models these decisions with fictional data. The [walkthrough](../design/README.md) identifies simulated actions and gaps. Desktop development starts with [milestone 0](roadmap.md).
+Kintsugi is a local, single-user Windows application for managing coding agents. Kin is the selected interface. The [offline prototype](../design/concepts/index.html) models these decisions with fictional data. The [walkthrough](../design/README.md) identifies simulated actions and gaps. See the [early Windows build](../README.md) for implemented features and the [roadmap](roadmap.md) for remaining acceptance criteria.
 
 ## What belongs where
 

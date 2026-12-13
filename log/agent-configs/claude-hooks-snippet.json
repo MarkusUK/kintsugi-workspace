@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"%LOCALAPPDATA%\\KintsugiLog\\hooks\\hook-bridge.js\" --source claude"
+          }
+        ]
+      }
+    ]
+  }
+}

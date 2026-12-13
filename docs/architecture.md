@@ -1,6 +1,6 @@
 # Architecture proposal
 
-The boundaries below implement the [product decisions](product.md). Electron, React and the native dependencies remain candidates until milestone 0. Verify installed CLI versions and capabilities before binding adapters. The HTML mock has no backend.
+The boundaries below implement the [product decisions](product.md). The [early build](../README.md) uses Electron, plain renderer JavaScript, node-pty and xterm.js. The architecture below is the longer-term target, pending milestone 0 measurements. Verify installed CLI versions and capabilities before binding adapters. The HTML mock has no backend.
 
 ## Process model
 

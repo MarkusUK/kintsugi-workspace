@@ -2,7 +2,7 @@
 
 ## Status
 
-The agreed product direction is [Kin](design/concepts/index.html). Review the [walkthrough](design/README.md), [product contract](docs/product.md), [architecture](docs/architecture.md) and [acceptance checks](docs/roadmap.md). The HTML prototype runs locally with in-memory fixtures. No Windows host, account integration, migration or real agent launch has been built. Yokai Quest and the other fixtures must never be opened automatically.
+The agreed product direction is [Kin](design/concepts/index.html). Review the [walkthrough](design/README.md), [product contract](docs/product.md), [architecture](docs/architecture.md) and [acceptance checks](docs/roadmap.md). The HTML prototype runs locally with in-memory fixtures. The separate [Windows app](README.md) now supports live Log and Windows terminals. Refer to the README for current capabilities. The milestones below remain the production target. Yokai Quest and the other fixtures must never be opened automatically.
 
 ## Decisions to carry forward
 

@@ -1,0 +1,11 @@
+const { contextBridge, ipcRenderer } = require('electron')
+const call = channel => (...args) => ipcRenderer.invoke(channel, ...args)
+const listen = channel => fn => { ipcRenderer.on(channel, (_event, data) => fn(data)) }
+contextBridge.exposeInMainWorld('kin', {
+  initial: call('initial'), list: call('log:list'), change: call('log:change'),
+  folder: call('folder'), copy: call('copy'), fullscreen: call('fullscreen'),
+  start: call('start'), stop: call('stop'),
+  input: (id, data) => ipcRenderer.send('pty:input', id, data),
+  resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  changed: listen('log:changed'), output: listen('pty:data'), exit: listen('pty:exit'), open: listen('open')
+})

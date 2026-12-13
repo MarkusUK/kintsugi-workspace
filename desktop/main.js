@@ -109,6 +109,11 @@ handle('initial', () => {
   return { launch, commands }
 })
 handle('log:list', () => log.snapshot())
+handle('issues:list', (repo, state, page) => require('./github').publicIssues(repo,state,page))
+handle('issues:web', (repo, number) => {
+  const url = require('./github').issueURL(repo,number)
+  if (confirm('Open GitHub in your browser?', url, 'Open GitHub')) return require('electron').shell.openExternal(url)
+})
 handle('log:change', (op, data) => log.change(op, data))
 handle('folder', async () => {
   const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })

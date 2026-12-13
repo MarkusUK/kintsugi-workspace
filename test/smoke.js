@@ -97,6 +97,29 @@ async function smoke() {
     await p.click('dialog button.danger')
     assert.equal(await p.locator('.slip').count(),0)
     console.log('PASS project isolation, local task lifecycle and persistence')
+    // Replace only issue IPC. This exercises the renderer without any external network access.
+    await app.evaluate(({ipcMain})=>{
+      ipcMain.removeHandler('issues:list')
+      ipcMain.handle('issues:list',(_event,slug,state,page)=>({
+        slug,state,page,at:Date.now(),issues:[{id:48,number:3,state:'open',updated:Date.now(),
+          title:'Issue example',body:'<img src=x>',assignees:['someone'],labels:['feature']}]
+      }))
+    })
+    await click('github')
+    await p.fill('#issueSource [name=slug]','sample/repo')
+    await p.click('#issueSource button')
+    await p.locator('.openTask').click()
+    assert.equal(await p.locator('.payload img').count(),0)
+    await p.fill('#issueWorker [name=worker]','Gemini')
+    await p.click('#issueWorker button')
+    await p.selectOption('[data-stage]','Done')
+    await click('issuePage:0')
+    await p.locator('dialog').waitFor({state:'hidden'})
+    assert.equal(await p.locator('[data-stage]').inputValue(),'Done')
+    assert.match(await p.locator('.openTask').textContent(),/open.*Gemini/)
+    await click('localBoard')
+    assert.equal(await p.locator('.slip').count(),0)
+    console.log('PASS fixture issue stays open when local progress reaches Done')
     await click('page:reviews')
     await click('request')
     await p.fill('[name=recipient]','Codex')

@@ -2,19 +2,21 @@
 const stages=['Queued','Working','Review','Done']
 let workerFilter=''
 function taskBoard(){
-  const tasks=items()
+  const remote=issueBoard()
+  const tasks=remote?issueCards(remote):items()
   const workers=[...new Set(tasks.map(t=>t.worker).filter(Boolean))]
   if(!workers.includes(workerFilter))workerFilter=''
   const visible=tasks.filter(t=>!workerFilter||t.worker===workerFilter)
-  return titleRow('Task board',button('newTask','New task','plus','cta'))+
-    projectHeader('Private to this desktop')+
-    `<div class="scope"><span>${visible.length} local task${visible.length===1?'':'s'}</span><select id="workerFilter" aria-label="Filter by worker">${option('','All workers')}${workers.map(w=>option(w,w,workerFilter)).join('')}</select></div>
+  return titleRow('Task board',button('github','GitHub Issues','branch')+(remote?btn('localBoard','Local tasks')+button('issueWeb:new','New on GitHub','arrow','cta'):button('newTask','New task','plus','cta')))+
+    projectHeader(remote?'Progress is local · issue state stays on GitHub':'Private to this desktop')+
+    (remote?issueHeader(remote):'')+
+    `<div class="scope"><span>${visible.length} ${remote?'issue':'local task'}${visible.length===1?'':'s'}</span><select id="workerFilter" aria-label="Filter by worker">${option('','All workers')}${workers.map(w=>option(w,w,workerFilter)).join('')}</select></div>
     <div class="lanes">${stages.map((stage,i)=>{
       const lane=visible.filter(r=>r.stage===stage)
       return `<section class="lane"><h3>${stage} <em>${lane.length}</em></h3>
-        ${lane.map(t=>`<article class="slip">${btn('task:'+t.id,`<small>${h(t.worker||'Unassigned')}</small><strong>${h(t.title)}</strong><span class="excerpt">${h(t.body)}</span>`,'openTask')}
+        ${lane.map(t=>`<article class="slip">${btn((remote?'issue:':'task:')+t.id,`<small>${remote?'#'+t.number+' · '+h(t.state)+' · ':''}${h(t.worker||'Unassigned')}</small><strong>${h(t.title)}</strong><span class="excerpt">${h(t.body)}</span>`,'openTask')}
         <select aria-label="Progress for ${h(t.title)}" data-stage="${t.id}">${stages.map(s=>option(s,s,t.stage)).join('')}</select></article>`).join('')}
-        ${button('newTask:'+i,'Add task','plus','link')}</section>`
+        ${remote?'':button('newTask:'+i,'Add task','plus','link')}</section>`
     }).join('')}</div>`
 }
 function taskForm(t={},stage='Queued'){
@@ -31,7 +33,10 @@ document.addEventListener('change',event=>{
   const el=event.target
   if(el.id==='workerFilter'){workerFilter=el.value;render()}
   if(el.dataset.stage&&stages.includes(el.value)){
-    try{storeItem({stage:el.value},el.dataset.stage)}
+    try{
+      if(issueBoard())saveIssueProgress(el.dataset.stage,{stage:el.value})
+      else storeItem({stage:el.value},el.dataset.stage)
+    }
     catch(err){render();report(err)}
   }
 })

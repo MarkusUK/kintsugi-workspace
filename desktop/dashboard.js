@@ -5,7 +5,8 @@ const pages = {
   repositories:['folder','Repositories'], board:['board','Task board'], reviews:['review','Reviews'],
   memory:['book','Memory'], settings:['settings','Settings']
 }
-const future = {board:'Issue tracking and project boards', reviews:'Agent handoffs and review requests', memory:'Shared project notes'}
+const future = {reviews:'Review requests',memory:'Project notes'}
+const features = {}
 const labels = { codex:'Codex', claude:'Claude', antigravity:'Antigravity', gemini:'Gemini', other:'Other' }
 const label = a => Object.hasOwn(labels,a) ? labels[a] : a
 const day = stamp => new Date(stamp).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})
@@ -196,7 +197,7 @@ function render(){
   const cursor=document.activeElement===input&&input?[input.selectionStart,input.selectionEnd]:null
   sidebar()
   const banner=online?'':`<div class="warning">${h(errorMessage||'Connecting to Kintsugi Log…')}${btn('refresh','Retry')}</div>`
-  const content={dashboard,activity,repositories,settings}[page]
+  const content=features[page]?.view || {dashboard,activity,repositories,settings}[page]
   $('main').innerHTML=banner+(content?content():hero(pages[page][1],future[page]+' will be available in a later release.','Planned')+button('page:dashboard','Back to dashboard','grid','link'))
   timeline()
   if(cursor&&page==='activity'){
@@ -210,6 +211,7 @@ function navigate(id){
   modal.close()
   $('#workspace').hidden=true
   $('#shell').hidden=false
+  if(features[id]&&!features[page])setProject(repo()||teamProject())
   page=id
   render()
   window.scrollTo(0,0)
@@ -258,6 +260,7 @@ async function action(value,button){
   if(type==='pin')return change('update',{id:e.id,pinned:!e.pinned},e.pinned?'Unpinned':'Pinned')
   if(type==='note')return show('Entry note',`<form id="note"><input name="id" type="hidden" value="${h(e.id)}"><label>${h(e.title)}<textarea name="note" rows="5">${h(e.note)}</textarea></label><button class="cta">Save note</button></form>`)
   if(type==='remove')return show('Delete this entry?',`<form id="delete"><input name="id" type="hidden" value="${h(e.id)}"><p>${h(e.title)}</p><p>This removes it from your shared Kintsugi Log.</p><div class="actions">${btn('close','Cancel','plain')}<button class="danger">Delete permanently</button></div></form>`)
+  if(features[page]?.actions[type])return features[page].actions[type](arg)
   return terminalAction(type,arg,button)
 }
 document.addEventListener('click',event=>{
@@ -268,6 +271,10 @@ document.addEventListener('input',event=>{
   if(event.target.type==='search'){query=event.target.value;timeline()}
 })
 document.addEventListener('change',event=>{
+  if(event.target.id==='projectPicker'){
+    setProject(projectChoices().get(event.target.value))
+    render()
+  }
   if(event.target.id==='repo'){selected=event.target.value;render()}
   if(event.target.id==='agent'){agent=event.target.value;timeline()}
 })
@@ -282,5 +289,6 @@ async function save(form){
     return change('add',{...values,repoPath:path},'Entry saved')
   }
   if(form.getAttribute('id')==='launch')return startTeam(values)
+  return features[page]?.forms[form.getAttribute('id')]?.(values)
 }
 document.addEventListener('submit',event=>{event.preventDefault();save(event.target).catch(report)})

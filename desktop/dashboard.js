@@ -5,7 +5,7 @@ const pages = {
   repositories:['folder','Repositories'], board:['board','Task board'], reviews:['review','Reviews'],
   memory:['book','Memory'], settings:['settings','Settings']
 }
-const future = {reviews:'Review requests',memory:'Project notes'}
+const future = {memory:'Project notes'}
 const features = {}
 const labels = { codex:'Codex', claude:'Claude', antigravity:'Antigravity', gemini:'Gemini', other:'Other' }
 const label = a => Object.hasOwn(labels,a) ? labels[a] : a

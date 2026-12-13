@@ -127,3 +127,8 @@ dialog .row input{margin:7px 0}
 .slip select{margin:15px 0 0;font-size:13px;padding:6px}
 dialog .heading{overflow-wrap:anywhere}
 @media(max-width:1160px){.lanes{grid-template-columns:repeat(2,minmax(0,1fr))}.lane{min-height:180px}}
+
+.payload{white-space:pre-wrap;overflow-wrap:anywhere;max-height:36vh;overflow:auto;background:#121211;padding:16px;border:1px solid var(--line);border-radius:8px;line-height:1.6}
+.reviewList .entryLink{grid-template-columns:auto minmax(0,1fr) auto auto auto}
+.reviewList{margin-top:20px}
+.reviewList .entryLink strong{white-space:normal;overflow-wrap:anywhere}

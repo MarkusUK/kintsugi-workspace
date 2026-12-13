@@ -32,7 +32,7 @@ async function startTeam(values){
   active=1
   work.innerHTML=`<div class="bar">${btn('home',logo,'home','Dashboard')}<strong title="${h(cwd)}">${h(projectName(cwd))}</strong>
     <span class="muted">${h(data.repos.find(r=>keyOf(r)===keyOf({repoPath:cwd}))?.branch||'Local folder')}</span>
-    <div class="row">${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('requestReview','review','Review selected terminal text')}${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Toggle full screen')}${btn('stop','Stop workspace','danger')}</div></div>
     <div class="grid">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
     ${icon('terminal')}<b>${h(name)}</b><span>0${i+1}</span><span class="state">${team.alive[i]?'Running':'Exited'}</span>${tool('zoom:'+i,'expand','Maximise pane '+(i+1))}</div>
@@ -142,6 +142,16 @@ async function terminalAction(type,arg){
     case 'zoom':return maximise(Number(arg))
     case 'fullscreen':return kin.fullscreen()
     case 'immersive':work.classList.toggle('immersive');focusPane(active);break
+    case 'requestReview':{
+      const excerpt=team.terms[active]?.getSelection()||''
+      if(!excerpt)return toast('Select a passage in the active pane first.')
+      if(excerpt.length>20000)return toast('Select up to 20,000 characters.')
+      navigate('reviews')
+      setProject(teamProject())
+      render()
+      reviewDraft({excerpt,source:team.providers[active]+' · pane '+(active+1)})
+      break
+    }
     case 'history':{
       const key=keyOf({repoPath:team.cwd})
       return journal(data.repos.some(r=>keyOf(r)===key)?key:'')

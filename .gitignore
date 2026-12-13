@@ -1,0 +1,18 @@
+# Local development and session state
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.sqlite*
+*.db
+*.log
+.local/
+.sessions/
+.worktrees/
+node_modules/
+dist/
+out/
+coverage/
+Thumbs.db
+.DS_Store

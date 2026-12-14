@@ -401,6 +401,9 @@ handle('usage', async workspace => {
     if (term.provider === 'agy') {
       return {id, limit: await readAgyLimit()}
     }
+    if (term.provider === 'claude') {
+      return {id, limit: await require('./usage').claudeUsage().catch(() => null)}
+    }
     const home = term.home
     if (!home) return {id}
     if (!accounts.has(home)) accounts.set(home,require('./usage').usage(home).catch(()=>null))

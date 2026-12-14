@@ -16,6 +16,35 @@ function providers(home = os.homedir()) {
   return choices
 }
 
+function resolveNode(env) {
+  return process.versions.electron ?
+    (env.Path || env.PATH || '').split(';').filter(p=>path.isAbsolute(p))
+      .map(p=>path.join(p,'node.exe')).find(p=>fs.existsSync(p)) : process.execPath
+}
+
+function claudeStatusLineSettings(env) {
+  try {
+    const userSettings = path.join(os.homedir(), '.claude', 'settings.json')
+    if (fs.existsSync(userSettings)) {
+      const parsed = JSON.parse(fs.readFileSync(userSettings, 'utf8'))
+      if (parsed?.statusLine) return null
+    }
+    const node = resolveNode(env)
+    if (!node) return null
+    const hook = path.resolve(__dirname, 'claude-usage.js')
+    const dir = env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log')
+    const file = path.join(dir, 'claude-statusline.json')
+    fs.mkdirSync(dir, { recursive: true })
+    const content = JSON.stringify({ statusLine: { type: 'command', command: `"${node}" "${hook}"` } })
+    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content) {
+      fs.writeFileSync(file, content, 'utf8')
+    }
+    return file
+  } catch {
+    return null
+  }
+}
+
 function shellOptions({command, codexHome}, parent = process.env, session, resume = false) {
   const args = ['-NoLogo']
   const env = { ...parent }
@@ -23,16 +52,14 @@ function shellOptions({command, codexHome}, parent = process.env, session, resum
     if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$)/i.test(key)) delete env[key]
   }
   delete env.KIN_SESSION
+  const quote = value => "'" + value.replaceAll("'", "''") + "'"
   let mcpFlags = ''
   if (session) {
     env.KIN_SESSION = session
     const script = path.resolve(__dirname, '../log/mcp-server.js').replaceAll('\\','/')
     // Use an absolute Node path. A checkout may contain its own node.exe.
-    const node = process.versions.electron ?
-      (env.Path || env.PATH || '').split(';').filter(p=>path.isAbsolute(p))
-        .map(p=>path.join(p,'node.exe')).find(p=>fs.existsSync(p)) : process.execPath
+    const node = resolveNode(env)
     if (!node) throw Error('Install Node.js or turn off Kin MCP for this launch.')
-    const quote = value => "'" + value.replaceAll("'", "''") + "'"
     if (command === 'codex') {
       const toml = value => value.includes("'") ? "'''" + value + "'''" : quote(value)
       const options = ['command='+toml(node.replaceAll('\\','/')), "args=["+toml(script)+",'--workspace']", "env_vars=['KIN_SESSION']"]
@@ -41,6 +68,10 @@ function shellOptions({command, codexHome}, parent = process.env, session, resum
       const config = JSON.stringify({mcpServers:{kin:{command:node.replaceAll('\\','/'),args:[script,'--workspace']}}})
       mcpFlags = ' --mcp-config ' + quote(config.replaceAll(' ','\\u0020').replaceAll('"','\\"'))
     }
+  }
+  if (command === 'claude') {
+    const settingsFile = claudeStatusLineSettings(env)
+    if (settingsFile) mcpFlags += ' --settings ' + quote(settingsFile)
   }
   const withFallback = (primary, fallback) =>
     `$kinT = [DateTime]::UtcNow; ${primary}; if ($LASTEXITCODE -ne 0 -and ([DateTime]::UtcNow - $kinT).TotalSeconds -lt 4) { ${fallback} }`

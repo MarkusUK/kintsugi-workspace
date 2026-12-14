@@ -5,7 +5,7 @@ const fs=require('node:fs')
 const os=require('node:os')
 const path=require('node:path')
 const {branch,groupProjects}=require('../desktop/branch')
-const {usage,latestLimit,parseAgyUsage,agyUsage}=require('../desktop/usage')
+const {usage,latestLimit,parseAgyUsage,agyUsage,parseClaudeUsage,claudeUsage}=require('../desktop/usage')
 const {shellOptions}=require('../desktop/providers')
 const {notify}=require('../desktop/queue')
 const {connectSession,call,tools}=require('../log/workspace')
@@ -112,6 +112,36 @@ test('Antigravity usage parser extracts 5h and weekly limits across model groups
   },now)
   assert.equal(fetched.fiveHour.left,76)
   assert.equal(fetched.weekly.left,75)
+})
+test('Claude statusLine receiver persists 5h and 7d rate limits for claudeUsage',async t=>{
+  const dir=fixture(t)
+  const file=path.join(dir,'claude-usage.json')
+  const now=Date.now()
+  const reset5h=Math.floor(now/1000)+3600
+  const reset7d=Math.floor(now/1000)+86400*4
+  execFileSync(process.execPath,[path.resolve('desktop/claude-usage.js')],{
+    env:{...process.env,KIN_CLAUDE_USAGE_FILE:file},
+    input:JSON.stringify({
+      model:{display_name:'Claude'},
+      rate_limits:{
+        five_hour:{used_percentage:34.2,resets_at:reset5h},
+        seven_day:{used_percentage:12.8,resets_at:reset7d}
+      }
+    }),
+    encoding:'utf8'
+  })
+  const reading=await claudeUsage(file)
+  assert.equal(reading.provider,'Claude')
+  assert.equal(reading.fiveHour.left,65)
+  assert.equal(reading.fiveHour.reset,reset5h*1000)
+  assert.equal(reading.weekly.left,87)
+  assert.equal(reading.weekly.reset,reset7d*1000)
+  assert.equal(parseClaudeUsage(JSON.stringify({at:now,five_hour:{used_percentage:20,resets_at:Math.floor(now/1000)-10}}),now),null)
+  const {args}=shellOptions({command:'claude'},{...process.env,KINTSUGI_DATA_DIR:dir})
+  assert.match(args.at(-1),/--settings/)
+  const cfg=JSON.parse(fs.readFileSync(path.join(dir,'claude-statusline.json'),'utf8'))
+  assert.equal(cfg.statusLine.type,'command')
+  assert.match(cfg.statusLine.command,/claude-usage\.js/)
 })
 test('Kin tools authenticate a particular session, reject spoofing and revoke on stop',async t=>{
   const received=[]

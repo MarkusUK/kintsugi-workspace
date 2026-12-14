@@ -1,6 +1,7 @@
 'use strict'
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
@@ -146,4 +147,38 @@ async function agyUsage(parent = process.env, exec = execFileAsync, now = Date.n
   return parseAgyUsage(stdout, now)
 }
 
-module.exports={latestLimit,usage,parseAgyUsage,agyUsage}
+function parseClaudeWindow(w, at, now) {
+  if (!w || typeof w.used_percentage !== 'number' || !Number.isFinite(w.used_percentage)) return null
+  if (w.used_percentage < 0 || w.used_percentage > 100) return null
+  let reset = null
+  if (typeof w.resets_at === 'number' && Number.isFinite(w.resets_at)) {
+    const ms = w.resets_at > 1e12 ? w.resets_at : w.resets_at * 1000
+    if (ms <= now) return null
+    reset = ms
+  }
+  return { left: Math.max(0, Math.min(100, Math.floor(100 - w.used_percentage))), reset, at }
+}
+
+function parseClaudeUsage(text, now = Date.now()) {
+  if (!text) return null
+  try {
+    const data = JSON.parse(text)
+    const at = Number(data?.at)
+    if (!Number.isFinite(at) || at > now + 5000 || now - at > 7 * 86400000) return null
+    const fiveHour = parseClaudeWindow(data.five_hour, at, now)
+    const weekly = parseClaudeWindow(data.seven_day, at, now)
+    if (!fiveHour && !weekly) return null
+    return { provider: 'Claude', fiveHour, weekly }
+  } catch {
+    return null
+  }
+}
+
+async function claudeUsage(file, now = Date.now()) {
+  const target = file || process.env.KIN_CLAUDE_USAGE_FILE ||
+    path.join(process.env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log'), 'claude-usage.json')
+  const text = await fs.readFile(target, 'utf8').catch(() => '')
+  return parseClaudeUsage(text, now)
+}
+
+module.exports={latestLimit,usage,parseAgyUsage,agyUsage,parseClaudeUsage,claudeUsage}

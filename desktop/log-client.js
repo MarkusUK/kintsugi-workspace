@@ -14,7 +14,10 @@ async function request(route, method = 'GET', payload) {
     headers: { 'Content-Type': 'application/json' },
     body: payload ? JSON.stringify(payload) : undefined
   })
-  if (!response.ok) throw Error(`Kintsugi Log returned ${response.status}. Refresh before trying again.`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw Error(body?.error || `Kintsugi Log returned ${response.status}. Refresh before trying again.`)
+  }
   return response.json()
 }
 

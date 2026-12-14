@@ -39,7 +39,7 @@ async function requestIssues(url,options,execute=run,anonymous=fetch){
       env:{...process.env,GH_PROMPT_DISABLED:'1',GH_NO_UPDATE_NOTIFIER:'1',GH_PAGER:'cat'}
     }))
   }catch(error){
-    if(error.code==='ENOENT'||/gh auth login|GH_TOKEN/i.test(error.stderr||''))return anonymous(url,options)
+    if(error.code==='ENOENT'||/gh auth login|GH_TOKEN/i.test(error.stderr||''))return anonymous(url,{...options,signal:AbortSignal.timeout(12000)})
     if(/HTTP 404|HTTP 401/.test(error.stderr||''))throw Error('Repository unavailable. Check the repository and your GitHub CLI sign-in.')
     throw Error('GitHub CLI could not load issues. Check your connection, repository access and GitHub rate limit.')
   }

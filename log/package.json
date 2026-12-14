@@ -4,6 +4,7 @@
   "description": "Local-only Kintsugi Zen activity dashboard for terminal coding agents",
   "main": "server.js",
   "bin": {
+    "kintsugi-hook": "./hooks/hook-bridge.js",
     "klog": "./bin/klog.js",
     "kintsugi-server": "./server.js",
     "kintsugi-mcp": "./mcp-server.js"

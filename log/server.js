@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
+const {createEntry, appendEntry, withHistoryLock} = require('./entries');
 const HOST = '127.0.0.1';
 const PORT = parseInt(process.env.KINTSUGI_PORT || '4789', 10);
 
@@ -48,14 +49,14 @@ let repoCache = {
   ts: 0,
   result: { repos: [], dirStatus: [] }
 };
-const REPO_CACHE_TTL_MS = 15000;
+const REPO_CACHE_TTL_MS = 90000;
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(ENTRIES_FILE)) {
-    fs.writeFileSync(ENTRIES_FILE, '', 'utf8');
+    fs.appendFileSync(ENTRIES_FILE, '');
   }
 }
 
@@ -281,9 +282,12 @@ function readEntries(strict = false) {
     if (!raw.trim()) return [];
     const lines = raw.split(/\r?\n/).filter(Boolean);
     const entries = [];
+    const seen = new Set();
     for (const line of lines) {
       try {
         const parsed = JSON.parse(line);
+        if (typeof parsed?.id !== 'string' || seen.has(parsed.id)) throw Error('Invalid or duplicate ID');
+        seen.add(parsed.id);
         if (parsed && parsed.id && typeof parsed.repo === 'string' && (!parsed.repoPath || typeof parsed.repoPath === 'string')) entries.push(parsed);
         else if (strict) throw Error('Invalid entry');
       } catch (_) {
@@ -306,69 +310,6 @@ function writeAllEntries(entries) {
   );
   const content = ordered.map((e) => JSON.stringify(e)).join('\n') + (ordered.length ? '\n' : '');
   safeWriteFile(ENTRIES_FILE, content);
-}
-
-function normalizeAgent(agent) {
-  const raw = String(agent || 'other').trim();
-  const lower = raw.toLowerCase();
-  if (lower.includes('claude') || lower.includes('anthropic')) return 'claude';
-  if (lower.includes('gemini') || lower.includes('google')) return 'gemini';
-  if (lower.includes('codex') || lower.includes('chatgpt') || lower.includes('openai') || lower.includes('gpt')) return 'codex';
-  if (lower.includes('antigravity') || lower === 'agy') return 'antigravity';
-  return lower || 'other';
-}
-
-function sanitizeArray(val) {
-  if (!val) return [];
-  if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
-  if (typeof val === 'string') {
-    return val
-      .split(/[\n,]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
-  return [];
-}
-
-function createEntry(payload) {
-  const now = new Date().toISOString();
-  const repoPath = String(payload.repoPath || payload.cwd || '').trim();
-  let repo = String(payload.repo || '').trim();
-  if (!repo && repoPath) {
-    repo = path.basename(repoPath.replace(/[\\/]+$/, ''));
-  }
-  if (!repo) repo = 'general';
-
-  const statusRaw = String(payload.status || 'success').toLowerCase().trim();
-  const status = ['success', 'partial', 'error', 'info'].includes(statusRaw) ? statusRaw : 'success';
-
-  return {
-    id: payload.id || crypto.randomUUID(),
-    timestamp: payload.timestamp || now,
-    repo,
-    repoPath,
-    branch: String(payload.branch || '').trim(),
-    agent: normalizeAgent(payload.agent),
-    agentLabel: String(payload.agentLabel || payload.agent || 'Agent').trim(),
-    model: String(payload.model || '').trim(),
-    title: String(payload.title || 'Agent session completed').trim().slice(0, 200),
-    summary: String(payload.summary || '').trim(),
-    filesChanged: sanitizeArray(payload.filesChanged || payload.files),
-    commands: sanitizeArray(payload.commands),
-    tags: sanitizeArray(payload.tags),
-    status,
-    durationSec: payload.durationSec != null && !isNaN(Number(payload.durationSec))
-      ? Math.max(0, Math.round(Number(payload.durationSec)))
-      : null,
-    source: String(payload.source || 'api').trim(),
-    pinned: Boolean(payload.pinned),
-    note: String(payload.note || '').trim()
-  };
-}
-
-function appendEntry(entry) {
-  ensureDataDir();
-  fs.appendFileSync(ENTRIES_FILE, JSON.stringify(entry) + '\n', 'utf8');
 }
 
 const sseClients = new Set();
@@ -675,19 +616,21 @@ const server = http.createServer(async (req, res) => {
     const id = decodeURIComponent(pathname.slice('/api/entries/'.length));
     try {
       const body = await readRequestBody(req);
-      const entries = readEntries(true);
-      const idx = entries.findIndex((e) => e.id === id);
-      if (idx === -1) return sendJson(res, 404, { ok: false, error: 'Entry not found' });
+      return withHistoryLock(() => {
+        const entries = readEntries(true);
+        const idx = entries.findIndex((e) => e.id === id);
+        if (idx === -1) return sendJson(res, 404, { ok: false, error: 'Entry not found' });
 
-      if (typeof body.pinned === 'boolean') entries[idx].pinned = body.pinned;
-      if (typeof body.note === 'string') entries[idx].note = body.note.trim();
+        if (typeof body.pinned === 'boolean') entries[idx].pinned = body.pinned;
+        if (typeof body.note === 'string') entries[idx].note = body.note.trim();
 
-      writeAllEntries(entries);
-      try {
-        lastFileSize = fs.statSync(ENTRIES_FILE).size;
-      } catch (_) {}
-      broadcast('updated_entry', entries[idx]);
-      return sendJson(res, 200, { ok: true, entry: entries[idx] });
+        writeAllEntries(entries);
+        try {
+          lastFileSize = fs.statSync(ENTRIES_FILE).size;
+        } catch (_) {}
+        broadcast('updated_entry', entries[idx]);
+        return sendJson(res, 200, { ok: true, entry: entries[idx] });
+      });
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
     }
@@ -696,17 +639,19 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'DELETE' && pathname.startsWith('/api/entries/')) {
     const id = decodeURIComponent(pathname.slice('/api/entries/'.length));
     try {
-      const entries = readEntries(true);
-      const filtered = entries.filter((e) => e.id !== id);
-      if (filtered.length === entries.length) {
-        return sendJson(res, 404, { ok: false, error: 'Entry not found' });
-      }
-      writeAllEntries(filtered);
-      try {
-        lastFileSize = fs.statSync(ENTRIES_FILE).size;
-      } catch (_) {}
-      broadcast('deleted_entry', { id });
-      return sendJson(res, 200, { ok: true, id });
+      return withHistoryLock(() => {
+        const entries = readEntries(true);
+        const filtered = entries.filter((e) => e.id !== id);
+        if (filtered.length === entries.length) {
+          return sendJson(res, 404, { ok: false, error: 'Entry not found' });
+        }
+        writeAllEntries(filtered);
+        try {
+          lastFileSize = fs.statSync(ENTRIES_FILE).size;
+        } catch (_) {}
+        broadcast('deleted_entry', { id });
+        return sendJson(res, 200, { ok: true, id });
+      });
     } catch (err) {
       return sendJson(res, 400, { error: err.message });
     }

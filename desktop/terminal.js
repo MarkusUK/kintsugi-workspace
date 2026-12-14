@@ -60,12 +60,18 @@ function chooseWorkspace(fullscreen=false,preferred=''){
   filter()
 }
 
+function readLayout(prefix,cwd){
+  const key=prefix+keyOf({repoPath:cwd})
+  return localStorage.getItem(key)??localStorage.getItem(prefix+cwd)
+}
 async function launch(path='',fullscreen=false){
   const existing=workspaceFor(path)
   if(existing)return resume(existing,fullscreen)
   if(!path)return chooseWorkspace(fullscreen)
-  const initial=path
-  const saved=JSON.parse(localStorage.getItem('providers:'+initial)||'[]')
+  const initial=await kin.resolveFolder(path)
+  const running=workspaceFor(initial)
+  if(running)return resume(running,fullscreen)
+  const saved=JSON.parse(readLayout('providers:',initial)||'[]')
   // Existing three-pane presets were stored as arrays of command labels.
   const choices=Array.isArray(saved)?saved:saved.providers
   const layout=Object.hasOwn(layouts,saved.layout)?saved.layout:'trio'
@@ -99,7 +105,7 @@ async function startTeam(values){
   const paneNames=layouts[layout].panes
   const providers=paneNames.map((_,i)=>values['pane'+i])
   const w={id:++serial,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
-    observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],root:document.createElement('div')}
+    branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
@@ -111,8 +117,10 @@ async function startTeam(values){
   teams.set(w.id,w)
   try{
     localStorage.setItem('lastFolder',cwd)
-    if(values.remember)localStorage.setItem('providers:'+cwd,JSON.stringify({layout,providers}))
-    else localStorage.removeItem('providers:'+cwd)
+    const key='providers:'+keyOf({repoPath:cwd})
+    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers}))
+    else localStorage.removeItem(key)
+    if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
   }catch{toast('Could not save launch preferences.')}
   w.root.className='workspaceBody'
   w.root.innerHTML=`<div class="bar">
@@ -120,11 +128,10 @@ async function startTeam(values){
     ${btn('home',icon('grid')+'Dashboard','home','Dashboard')}
     <select class="workspaceSelect" aria-label="Switch workspace" title="${h(cwd)}"></select>
     ${tool('addWorkspace','plus','Open another workspace')}
-    <span class="muted">${h(data.repos.find(r=>keyOf(r)===keyOf({repoPath:cwd}))?.branch||'Local folder')}</span>
     <div class="row">${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop','Stop workspace','danger')}</div></div>
     <div class="grid ${layout}">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
-    ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="state"></span>
+    ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span>
     ${providers.length>1?tool('mail:'+i,'mail','Messages for pane '+(i+1))+tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
     <div class="terminal" id="term${i}"></div></article>`).join('')}
     ${['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':''}
@@ -147,11 +154,34 @@ function installTerminal(workspace,i,box){
     const fit=new FitAddon.FitAddon()
     term.loadAddon(fit)
     term.open(box)
+    term.parser.registerOscHandler(9,value=>{
+      if(!value.startsWith('9;'))return false
+      kin.directory(workspace.id,i,value.slice(2).replace(/^"|"$/g,''))
+      refreshBranches(workspace)
+      return true
+    })
     workspace.terms[i]=term
     workspace.fits[i]=fit
     term.onResize(({cols,rows})=>kin.resize(workspace.id,i,cols,rows))
     term.onData(chunk=>{if(workspace.alive[i])kin.input(workspace.id,i,chunk)})
     term.attachCustomKeyEventHandler(e=>{
+      if((e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='v')||
+          (e.shiftKey&&!e.ctrlKey&&e.key==='Insert')){
+        // Keep Ctrl+V out of the PTY. Agent CLIs interpret ^V as a media request.
+        e.preventDefault()
+        if(e.type==='keydown'&&!e.repeat)kin.paste().then(text=>{
+          if(!workspace.alive[i]||!box.contains(document.activeElement))return
+          if(text===null)term.input('\x16',true)
+          else pasteText(text)
+        }).catch(report)
+        return false
+      }
+      if(e.key==='Enter'&&e.shiftKey&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.isComposing){
+        // ConPTY win32-input-mode. Preserve SHIFT_PRESSED on Return down and up.
+        e.preventDefault()
+        if(e.type==='keydown')term.input('\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_',true)
+        return false
+      }
       if(e.ctrlKey&&e.key.toLowerCase()==='c'&&(term.hasSelection()||e.shiftKey)){
         if(e.type==='keydown'&&term.hasSelection())kin.copy(term.getSelection())
         e.preventDefault()
@@ -159,13 +189,14 @@ function installTerminal(workspace,i,box){
       }
       return !(e.altKey&&e.shiftKey&&e.code==='KeyI')
     })
+    function pasteText(text){
+      if(!text)return
+      if(!/[\n\r]/.test(text)||confirm(`Paste multiple lines into session ${i+1}?\n\n${text.slice(0,1000)}`))term.paste(text)
+    }
     box.addEventListener('paste',event=>{
-      const text=event.clipboardData?.getData('text/plain')||''
-      if(/[\n\r]/.test(text)){
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        if(confirm(`Paste multiple lines into session ${i+1}?\n\n${text.slice(0,1000)}`))term.paste(text)
-      }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      pasteText(event.clipboardData?.getData('text/plain'))
     },true)
     const observer=new ResizeObserver(()=>{if(box.clientWidth&&box.clientHeight)fit.fit()})
     observer.observe(box)
@@ -176,10 +207,30 @@ function installTerminal(workspace,i,box){
     workspace.pending[i]=[]
 }
 
+function paintBranch(w,slot,pane){
+  const info=w.branches[w.slots[slot]]
+  const label=pane.querySelector('.paneBranch')
+  label.hidden=!info?.branch
+  if(!label.hidden&&label.title!==info.dir+' · '+info.branch){
+    label.innerHTML=icon('branch')+'<span>'+h(info.branch)+'</span>'
+    label.title=info.dir+' · '+info.branch
+  }
+}
+async function refreshBranches(w){
+  if(!w||w!==team||work.hidden||document.hidden||w.checking)return
+  w.checking=true
+  try{
+    for(const info of await kin.branches(w.id))w.branches[info.id]=info
+    w.root.querySelectorAll('article').forEach((pane,slot)=>paintBranch(w,slot,pane))
+  }catch(error){report(error)}
+  finally{w.checking=false}
+}
+setInterval(()=>refreshBranches(team),3000)
 const sessionName=(w,id)=>w.providers[id]+' · '+(id+1)
 function updateStrips(w){
   w.root.querySelectorAll('article').forEach((pane,slot)=>{
     const id=w.slots[slot]
+    paintBranch(w,slot,pane)
     const name=sessionName(w,id)
     const button=pane.querySelector('.switcher')
     button.innerHTML=icon('terminal')+'<span>'+h(name)+'</span> ▾'
@@ -333,6 +384,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   }).join('')
   picker.onchange=()=>resume(teams.get(Number(picker.value)))
   updateStrips(w)
+  refreshBranches(w)
   sidebar()
   setFullscreen(fullscreen)
   window.scrollTo(0,0)
@@ -340,6 +392,9 @@ function resume(w=team,fullscreen=isFullscreen()){
 }
 function focusPane(i){
   team.active=i
+  // Refit the newly attached session even if its box was hidden at the last resize.
+  const id=team.slots[i]
+  if(team.boxes[id]?.clientWidth)team.fits[id]?.fit()
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===i))
   team.terms[team.slots[i]]?.focus()
 }
@@ -356,25 +411,29 @@ function maximise(i){
 function bindDivider(node,cwd,layout){
   const axis=node.dataset.dimension
   const width=axis==='width'
-  const key=(layout==='trio'?'':layout+':')+axis+':'+cwd
+  const prefix=(layout==='trio'?'':layout+':')+axis+':'
+  const key=prefix+keyOf({repoPath:cwd})
   let value
   function move(n){
     value=Math.max(20,Math.min(80,Math.round(n)))
     node.parentElement.style.setProperty('--'+axis,value+'%')
     node.setAttribute('aria-valuenow',value)
+  }
+  function save(){
     try{localStorage.setItem(key,value)}catch{toast('Could not save pane layout.')}
   }
-  move(Number(localStorage.getItem(key))||(!width&&layout==='trio'?35:50))
+  move(Number(readLayout(prefix,cwd))||(!width&&layout==='trio'?35:50))
   node.onpointerdown=e=>{
     node.setPointerCapture(e.pointerId)
     const rect=node.parentElement.getBoundingClientRect()
     node.onpointermove=evt=>move(100*(width?(evt.clientX-rect.left)/rect.width:(evt.clientY-rect.top)/rect.height))
-    node.onlostpointercapture=()=>{node.onpointermove=null}
+    node.onlostpointercapture=()=>{node.onpointermove=null;save()}
   }
   node.onkeydown=e=>{
     if(e.key.startsWith('Arrow')){
       e.preventDefault()
       move(value+(['ArrowRight','ArrowDown'].includes(e.key)?2:-2))
+      save()
     }
   }
 }
@@ -457,14 +516,19 @@ kin.fullscreenChanged(enabled=>{
   if(enabled&&work.hidden)return setFullscreen(false)
   syncFullscreen(enabled)
 })
-kin.changed(scheduleRefresh)
-kin.open(args=>launch(args.path,args.fullscreen))
+function whenVisible(){
+  if(!document.hidden)scheduleRefresh()
+}
+document.addEventListener('visibilitychange',whenVisible)
+kin.changed(whenVisible)
+kin.open(args=>launch(args.path,args.fullscreen).catch(report))
 kin.initial().then(info=>{
   appVersion=info.version
   commands=info.commands
   background=info.background
   data.repos=withFolders([])
   refresh()
-  setInterval(refresh,20000)
-  if(info.launch)launch(info.launch.path,info.launch.fullscreen)
+  setInterval(whenVisible,20000)
+  if(info.notice)toast(info.notice)
+  if(info.launch)return launch(info.launch.path,info.launch.fullscreen)
 }).catch(report)

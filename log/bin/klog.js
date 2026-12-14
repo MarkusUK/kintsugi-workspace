@@ -3,14 +3,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const http = require('http');
-const crypto = require('crypto');
 const { execSync } = require('child_process');
-
-const PORT = parseInt(process.env.KINTSUGI_PORT || '4789', 10);
-const DATA_DIR = process.env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log');
-const ENTRIES_FILE = path.join(DATA_DIR, 'entries.jsonl');
+const { saveEntry } = require('../entries');
 
 function printHelp() {
   console.log(`Kintsugi Log CLI (klog) — Universal logger for coding agents
@@ -112,69 +106,6 @@ function readStdin() {
   }
 }
 
-function fallbackAppend(payload) {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const entry = {
-    id: crypto.randomUUID(),
-    timestamp: new Date().toISOString(),
-    repo: payload.repo || 'general',
-    repoPath: payload.repoPath || '',
-    branch: payload.branch || '',
-    agent: String(payload.agent || 'other').toLowerCase(),
-    agentLabel: payload.agent || 'Agent',
-    model: payload.model || '',
-    title: payload.title || 'Agent session completed',
-    summary: payload.summary || '',
-    filesChanged: Array.isArray(payload.filesChanged) ? payload.filesChanged : [],
-    commands: Array.isArray(payload.commands) ? payload.commands : [],
-    tags: Array.isArray(payload.tags) ? payload.tags : [],
-    status: payload.status || 'success',
-    durationSec: payload.durationSec != null ? Number(payload.durationSec) : null,
-    source: payload.source || 'klog-fallback',
-    pinned: false,
-    note: ''
-  };
-  fs.appendFileSync(ENTRIES_FILE, JSON.stringify(entry) + '\n', 'utf8');
-  return entry;
-}
-
-function postToServer(payload) {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify(payload);
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: PORT,
-        path: '/api/log',
-        method: 'POST',
-        timeout: 2500,
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body)
-        }
-      },
-      (res) => {
-        let data = '';
-        res.on('data', (c) => (data += c));
-        res.on('end', () => {
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(data);
-          } else {
-            reject(new Error(`HTTP ${res.statusCode}: ${data}`));
-          }
-        });
-      }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error('Request timed out'));
-    });
-    req.on('error', reject);
-    req.write(body);
-    req.end();
-  });
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
@@ -237,13 +168,8 @@ async function main() {
     payload.title = payload.summary.split(/\r?\n/)[0].replace(/^[-*#\s]+/, '').slice(0, 120);
   }
 
-  try {
-    await postToServer(payload);
-    console.log(`[klog] Logged to Kintsugi dashboard: [${payload.repo}] ${payload.title}`);
-  } catch (_) {
-    fallbackAppend(payload);
-    console.log(`[klog] Dashboard offline — saved directly to local log: [${payload.repo}] ${payload.title}`);
-  }
+  const outcome = await saveEntry(payload);
+  console.log(`[klog] ${outcome}: [${payload.repo}] ${payload.title}`);
 }
 
 main().catch((err) => {

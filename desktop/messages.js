@@ -13,7 +13,7 @@ function sessionMail(w,slot){
         <strong>${h(m.sender)} → ${h(m.recipient)}</strong> · ${clock(m.time)}
         <pre>${h(m.body)}</pre>
         <div class="row">${btn('copyMail:'+i,'Copy','link')}
-        ${m.to===from&&recipients.includes(m.from)?btn('replyMail:'+i,'Reply','link'):''}
+        ${w.alive[from]&&m.to===from&&recipients.includes(m.from)?btn('replyMail:'+i,'Reply','link'):''}
         <span class="muted">${m.read?'Opened':'In inbox'}</span></div>
       </article>`).join('')}</div>
     ${w.alive[from]&&recipients.length?`<form id="sendMail">

@@ -4,6 +4,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { LogClient } = require('./log-client')
+const {branch,local} = require('./branch')
 const github = require('./github')
 const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
@@ -13,6 +14,7 @@ const workspaces = new Map()
 const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
 const { preferences, trayIcon } = require('./background')
 let window, tray, background, quitting = false
+let ready = false, recovering = false, recovery = '', shuttingDown = false
 let firstShow = true
 let trayError = ''
 let initial = launchOptions(process.argv, process.cwd())
@@ -58,6 +60,7 @@ function spawnPane({workspace, cwd, terminals}, id, command) {
   const term = require('node-pty').spawn(shell, args, {
     cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
   })
+  term.directory = cwd
   terminals.set(id, term)
   let queue = '', timer
   function flush() {
@@ -124,7 +127,11 @@ function backgroundSettings() {
   return {...background.state(), runInTray:!!tray, trayError}
 }
 
+function stopAll() {
+  for (const w of workspaces.values()) stopWorkspace(w)
+}
 function onClose(event) {
+  if (shuttingDown) return
   if (!quitting && tray) {
     event.preventDefault()
     if (running() && !confirm('Keep sessions running in the tray?',
@@ -142,7 +149,7 @@ function onClose(event) {
     }
   }
   quitting = true
-  for (const w of workspaces.values()) stopWorkspace(w)
+  stopAll()
   log.close()
   disableTray()
 }
@@ -165,8 +172,17 @@ function openWindow() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
-  window.webContents.on('before-input-event', (event, input) => {
-    if (workspaces.size && input.key === 'F5') event.preventDefault()
+  window.on('query-session-end', () => { shuttingDown = true })
+  window.on('session-end', () => { shuttingDown = true; stopAll(); log.close() })
+  window.webContents.on('render-process-gone', () => {
+    ready = false
+    stopAll()
+    if (quitting || shuttingDown) return
+    if (recovering) return app.quit()
+    recovering = true
+    recovery = 'Kin restarted after a display failure. Running terminals were stopped.'
+    window.setFullScreen(false)
+    window.loadFile(page).catch(() => app.quit())
   })
   window.on('close', onClose)
   window.on('enter-full-screen', () => send('fullscreen:changed', true))
@@ -179,7 +195,11 @@ function openWindow() {
 handle('initial', () => {
   const launch = initial
   initial = null
-  return { launch, version:app.getVersion(), commands:[...commands.keys()], background:backgroundSettings() }
+  ready = true
+  recovering = false
+  const notice = recovery
+  recovery = ''
+  return { launch, notice, version:app.getVersion(), commands:[...commands.keys()], background:backgroundSettings() }
 })
 handle('background:change', (key, value) => {
   if (typeof value !== 'boolean') throw Error('Invalid background preference.')
@@ -210,10 +230,27 @@ handle('issues:web', (repo, number) => {
   if (confirm('Open GitHub in your browser?', url, 'Open GitHub')) return require('electron').shell.openExternal(url)
 })
 handle('log:change', (op, data) => log.change(op, data))
+ipcMain.on('pty:directory', (event, workspace, id, directory) => {
+  if (!trusted(event) || !local(directory)) return
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (term) term.directory = path.normalize(directory)
+})
+handle('branches', async workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) return []
+  const lookups = new Map()
+  return Promise.all([...w.terminals].map(async ([id,term]) => {
+    const dir = term.directory
+    if (!lookups.has(dir)) lookups.set(dir, branch(dir))
+    return {id,dir,branch:await lookups.get(dir)}
+  }))
+})
+handle('resolveFolder', workspaceDirectory)
 handle('folder', async () => {
   const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
   return result.filePaths[0]
 })
+handle('paste', () => clipboard.readText() || (clipboard.availableFormats().some(f=>f.startsWith('image/')||f.startsWith('video/')) ? null : ''))
 handle('copy', text => {
   if (typeof text === 'string') clipboard.writeText(text)
 })
@@ -287,7 +324,8 @@ else {
     if (argv.includes('kin-login') && !launch) return
     if (!window) { if (launch) initial = launch; return }
     restoreWindow()
-    if (launch) send('open', launch)
+    if (launch && ready) send('open', launch)
+    else if (launch) initial = launch
   })
   app.on('before-quit', () => { quitting = true })
   app.whenReady().then(openWindow)

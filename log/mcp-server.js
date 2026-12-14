@@ -10,15 +10,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const http = require('http');
-const crypto = require('crypto');
 const readline = require('readline');
 const { execSync } = require('child_process');
-
-const PORT = parseInt(process.env.KINTSUGI_PORT || '4789', 10);
-const DATA_DIR = process.env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log');
-const ENTRIES_FILE = path.join(DATA_DIR, 'entries.jsonl');
+const { saveEntry, ENTRIES_FILE } = require('./entries');
 
 function runGit(cmd, cwd) {
   try {
@@ -37,50 +31,19 @@ function sendRpc(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
-function postLog(payload) {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify(payload);
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: PORT,
-        path: '/api/log',
-        method: 'POST',
-        timeout: 2500,
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body)
-        }
-      },
-      (res) => {
-        let data = '';
-        res.on('data', (c) => (data += c));
-        res.on('end', () => {
-          if (res.statusCode >= 200 && res.statusCode < 300) resolve(data);
-          else reject(new Error(`HTTP ${res.statusCode}`));
-        });
-      }
-    );
-    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
-    req.on('error', reject);
-    req.write(body);
-    req.end();
-  });
-}
-
 function readLocalEntries(repo, limit = 10) {
   if (!fs.existsSync(ENTRIES_FILE)) return [];
   const lines = fs.readFileSync(ENTRIES_FILE, 'utf8').split(/\r?\n/).filter(Boolean);
   let entries = [];
   for (const l of lines) {
-    try { entries.push(JSON.parse(l)); } catch (_) {}
+    try { const e = JSON.parse(l); if (typeof e?.repo === 'string') entries.push(e); } catch (_) {}
   }
   entries.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   if (repo) {
     const rLower = repo.toLowerCase();
     entries = entries.filter((e) => String(e.repo || '').toLowerCase() === rLower);
   }
-  return entries.slice(0, Math.min(Math.max(1, limit), 50));
+  return entries.slice(0, limit);
 }
 
 const TOOLS = [
@@ -150,7 +113,7 @@ const TOOLS = [
           description: 'Optional repo name to filter by'
         },
         limit: {
-          type: 'number',
+          type: 'integer', minimum: 1, maximum: 25,
           description: 'Maximum number of recent entries to return (default: 5, max: 25)'
         }
       }
@@ -159,6 +122,21 @@ const TOOLS = [
 ];
 
 async function handleToolCall(id, name, args = {}) {
+  const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
+  if (schema) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw TypeError('Expected an arguments object');
+    for (const field of schema.required || []) {
+      if (!Object.hasOwn(args, field)) throw TypeError('Missing ' + field);
+    }
+    for (const [field, value] of Object.entries(args)) {
+      if (!Object.hasOwn(schema.properties, field)) throw TypeError('Unknown field ' + field);
+      const {type, minimum, maximum, maxLength, enum: choices} = schema.properties[field];
+      const valid = type === 'integer' ? Number.isSafeInteger(value) && value >= minimum && value <= maximum :
+        type === 'array' ? Array.isArray(value) && value.every(v => typeof v === 'string') :
+        typeof value === type && (!maxLength || value.length <= maxLength);
+      if (!valid || (choices && !choices.includes(value))) throw TypeError('Invalid ' + field);
+    }
+  }
   if (name === 'log_agent_work') {
     const cwd = args.repoPath && fs.existsSync(args.repoPath) ? args.repoPath : process.cwd();
     const gitRoot = runGit('rev-parse --show-toplevel', cwd);
@@ -178,51 +156,13 @@ async function handleToolCall(id, name, args = {}) {
       source: 'mcp'
     };
 
-    try {
-      await postLog(payload);
-      sendRpc({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [
-            {
-              type: 'text',
-              text: `Logged to Kintsugi Dashboard: [${payload.repo}] ${payload.title}`
-            }
-          ]
-        }
-      });
-    } catch (_) {
-      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-      const fallback = {
-        id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
-        ...payload,
-        agentLabel: payload.agent,
-        tags: [],
-        durationSec: null,
-        pinned: false,
-        note: ''
-      };
-      fs.appendFileSync(ENTRIES_FILE, JSON.stringify(fallback) + '\n', 'utf8');
-      sendRpc({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [
-            {
-              type: 'text',
-              text: `Dashboard daemon offline; saved directly to local Kintsugi log: [${payload.repo}] ${payload.title}`
-            }
-          ]
-        }
-      });
-    }
+    const outcome = await saveEntry(payload);
+    sendRpc({jsonrpc:'2.0', id, result:{content:[{type:'text', text:`${outcome}: [${payload.repo}] ${payload.title}`}]}});
     return;
   }
 
   if (name === 'get_recent_work') {
-    const items = readLocalEntries(args.repo, Number(args.limit || 5));
+    const items = readLocalEntries(args.repo, args.limit ?? 5);
     const formatted = items.length
       ? items
           .map(
@@ -260,6 +200,7 @@ rl.on('line', async (line) => {
     return;
   }
 
+  if (!msg || typeof msg !== 'object') return;
   const { id, method, params } = msg;
 
   // Notifications have no id
@@ -289,7 +230,11 @@ rl.on('line', async (line) => {
   }
 
   if (method === 'tools/call') {
-    await handleToolCall(id, params && params.name, (params && params.arguments) || {});
+    try {
+      await handleToolCall(id, params?.name, params?.arguments);
+    } catch (error) {
+      sendRpc({jsonrpc:'2.0', id, error:{code:error instanceof TypeError ? -32602 : -32603, message:error.message}});
+    }
     return;
   }
 

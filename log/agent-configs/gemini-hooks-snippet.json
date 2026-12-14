@@ -7,7 +7,7 @@
           {
             "name": "kintsugi-log",
             "type": "command",
-            "command": "node \"%LOCALAPPDATA%\\KintsugiLog\\hooks\\hook-bridge.js\" --source gemini",
+            "command": "kintsugi-hook --source gemini",
             "timeout": 5000
           }
         ]

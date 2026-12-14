@@ -4,9 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KINTSUGI LOG // 金継ぎ記録</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Shippori+Mincho:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg-ink: #0D0C0B;
@@ -1640,7 +1637,13 @@
         btn.addEventListener('click', async () => {
           const id = btn.dataset.deleteId;
           if (!confirm('Remove this entry from your local chronicle?')) return;
-          await fetch(`/api/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          try {
+            const response = await fetch(`/api/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            if (!response.ok) throw Error((await response.json()).error || 'Could not remove entry');
+          } catch (error) {
+            showToast(error.message);
+            return;
+          }
           state.entries = state.entries.filter((e) => e.id !== id);
           state.expandedIds.delete(id);
           await fetchAll(false);

@@ -328,13 +328,55 @@ async function smoke() {
     await p.getByRole('button',{name:'Start workspace',exact:true}).click()
     await p.locator('#term2 .xterm').waitFor()
     await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1})
-    await p.waitForTimeout(1600)
+    await p.waitForFunction(()=>team.terms.length===3&&team.terms.every(t=>t.element.querySelector('.xterm-rows').textContent.trim()),null,{timeout:45000})
     for(const id of [0,1,2]){
       await p.locator(`#term${id} textarea`).focus()
       await p.keyboard.type(`Write-Output ('OK' + '${id}')`)
       await p.keyboard.press('Enter')
     }
-    for(const id of [0,1,2])await p.waitForFunction(id=>document.querySelector('#term'+id+' .xterm-rows')?.textContent.includes('OK'+id),id)
+    for(const id of [0,1,2])await p.waitForFunction(id=>document.querySelector('#term'+id+' .xterm-rows')?.textContent.includes('OK'+id),id,{timeout:30000})
+    await p.locator('.paneBranch:visible').first().waitFor()
+    const onRight=async id=>{
+      await p.waitForFunction(id=>{
+        const box=document.getElementById('term'+id)
+        const bar=box.querySelector('.scrollbar.vertical')
+        return Math.abs(box.getBoundingClientRect().right-bar.getBoundingClientRect().right)<12
+      },id,{timeout:4000})
+    }
+    await p.locator('#term0 textarea').focus()
+    await p.keyboard.type("Write-Output ('SHIFT'+'PASS')")
+    await p.keyboard.press('Shift+Enter')
+    await p.keyboard.type("Write-Output ('MORE'+'PASS')")
+    await p.waitForFunction(()=>document.querySelector('#term0 .xterm-rows').textContent.includes('MORE'))
+    assert.ok(!(await p.locator('#term0 .xterm-rows').textContent()).includes('SHIFTPASS'))
+    await p.keyboard.press('Enter')
+    await p.waitForFunction(()=>['SHIFTPASS','MOREPASS'].every(x=>document.querySelector('#term0 .xterm-rows').textContent.includes(x)))
+    await app.evaluate(({clipboard})=>{
+      globalThis.originalRead=clipboard.readText
+      clipboard.readText=()=> 'https://example.org/review?branch=kin&issue=4'
+    })
+    await p.keyboard.type("Write-Output '")
+    await p.keyboard.press('Control+v')
+    await p.waitForFunction(()=>document.querySelector('#term0 .xterm-rows').textContent.includes('example.org/review'))
+    await p.keyboard.type("'")
+    await p.keyboard.press('Enter')
+    await p.waitForFunction(()=>document.querySelector('#term0 .xterm-rows').textContent.split('example.org/review').length===3)
+    await app.evaluate(({clipboard})=>{clipboard.readText=globalThis.originalRead})
+    console.log('PASS Ctrl+V pastes a URL exactly once as text')
+    await shot('typing')
+    await onRight(0)
+    await click('zoom:0')
+    await click('sessions:0')
+    await click('attach:0,2')
+    await p.evaluate(()=>team.terms[2].write('Scroll test\\r\\n'.repeat(110)))
+    await p.hover('#term2 .xterm')
+    await onRight(2)
+    await shot('swapped-max')
+    await p.keyboard.press('Escape')
+    await onRight(2)
+    await click('sessions:0')
+    await click('attach:0,0')
+    console.log('PASS branch labels, Shift+Enter and scrollbar alignment during maximised session swap')
     assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()))
     assert.equal(await p.locator('aside').isVisible(),false)
     assert.equal(await p.evaluate(()=>team.terms[0].options.theme.background),'#000000')
@@ -502,9 +544,14 @@ async function smoke() {
     assert.equal(await liveProjects.count(),0)
     console.log('PASS three Windows PTYs, sidebar running indicators, focus, zoom, return and stop')
     // Capture external window requests without leaving a standalone shell on the user's desktop.
-    await app.evaluate(({ipcMain})=>{
-      ipcMain.removeHandler('powershell')
-      ipcMain.handle('powershell',(_event,folder)=>{globalThis.testPowerShellFolder=folder})
+    await app.evaluate(()=>{
+      const child=process.getBuiltinModule('node:child_process')
+      globalThis.originalExec=child.execFile
+      child.execFile=(exe,args,options,callback)=>{
+        if(!args.at(-1).startsWith('Start-Process'))return globalThis.originalExec(exe,args,options,callback)
+        globalThis.testPowerShellFolder=options.cwd
+        callback(null,'','')
+      }
     })
     await click('repo:0')
     await click('powershell')
@@ -515,6 +562,7 @@ async function smoke() {
     await p.locator('dialog').waitFor({state:'hidden'})
     assert.equal(await app.evaluate(()=>globalThis.testPowerShellFolder),project)
     assert.equal(await p.locator('.xterm').count(),0)
+    await app.evaluate(()=>{process.getBuiltinModule('node:child_process').execFile=globalThis.originalExec})
     for(const [layout,count] of [['single',1],['columns',2],['stacked',2],['quad',4]]){
       await click('launch:0')
       await p.locator('#launch label:has(input[value="'+layout+'"])').click()
@@ -584,9 +632,27 @@ async function smoke() {
     assert.equal(fs.readFileSync(history,'utf8'),before)
     console.log('PASS MCP logging and refusal to rewrite malformed history')
     assert.deepEqual(errors,[])
+    await p.evaluate(async()=>{await kin.start(42,localStorage.getItem('lastFolder'),['PowerShell'])})
+    // Playwright's original page target is invalid once we deliberately crash it.
+    // Observe recovery through Electron and exercise the replacement renderer.
+    const restarted=await app.evaluate(async({BrowserWindow})=>{
+      const wc=BrowserWindow.getAllWindows()[0].webContents
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('Renderer did not reload')),20000)
+        wc.once('did-finish-load',()=>{clearTimeout(timer);resolve()})
+        wc.forcefullyCrashRenderer()
+      })
+      return wc.executeJavaScript(`(async()=>{
+        const result=await kin.start(42,localStorage.getItem('lastFolder'),['PowerShell'])
+        await kin.stop(42)
+        return result
+      })()`)
+    })
+    assert.ok(restarted.cwd)
+    console.log('PASS renderer crash clears shells and allows reuse of workspace IDs')
   }catch(error){
     const p=app.windows()[0]
-    if(p)console.error((await p.locator('body').innerText()).slice(-1100),await p.locator('dialog').innerHTML())
+    if(p)console.error(await p.evaluate(()=>document.body.innerText.slice(-1000)).catch(()=>''))
     throw error
   }finally{
     await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1}).catch(()=>{})

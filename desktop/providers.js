@@ -35,7 +35,11 @@ function shellOptions({command, codexHome}, parent = process.env) {
       "{ & (Join-Path $env:LOCALAPPDATA 'agy\\bin\\agy.exe') } " +
       "else { Write-Error 'Antigravity CLI not found. Install agy or add its bin folder to PATH.' }"
   }
-  if (command !== 'PowerShell') args.push('-NoExit', '-Command', command)
+  // Preserve the user's prompt and report the shell directory after cd.
+  const prompt = "$global:KinPrompt = $function:prompt; function global:prompt { " +
+    "$result = & $global:KinPrompt; if ($PWD.Provider.Name -eq 'FileSystem') { " +
+    "[Console]::Write(([char]27).ToString() + ']9;9;' + $PWD.Path + [char]7) }; $result }; "
+  args.push('-NoExit', '-Command', prompt + (command === 'PowerShell' ? '' : command))
   return {args, env}
 }
 

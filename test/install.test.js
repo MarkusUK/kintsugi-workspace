@@ -26,7 +26,7 @@ test('install the CLI in an isolated Windows npm prefix and configure a clean ho
   assert.match(node('setup.js','--apply'),/Install global klog/)
   const installed=path.join(prefix,'node_modules','kintsugi-log')
   assert.equal(fs.lstatSync(installed).isSymbolicLink(),false)
-  for(const tool of ['klog','kintsugi-server','kintsugi-mcp']){
+  for(const tool of ['klog','kintsugi-server','kintsugi-mcp','kintsugi-hook']){
     assert.ok(fs.existsSync(path.join(prefix,tool+'.cmd')),tool)
   }
   assert.match(node('setup.js','--apply'),/Keeping existing klog/)

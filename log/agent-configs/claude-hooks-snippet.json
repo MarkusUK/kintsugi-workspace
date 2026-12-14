@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"%LOCALAPPDATA%\\KintsugiLog\\hooks\\hook-bridge.js\" --source claude"
+            "command": "kintsugi-hook --source claude"
           }
         ]
       }

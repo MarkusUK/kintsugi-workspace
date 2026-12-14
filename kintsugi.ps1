@@ -4,4 +4,10 @@ if (!(Test-Path -LiteralPath $electron)) { throw 'Run npm ci in the Kintsugi wor
 $target = (Get-Item -LiteralPath $Folder -ErrorAction Stop).FullName
 $flags = @()
 if ($Fullscreen) { $flags += '--fullscreen' }
-& $electron $PSScriptRoot open $target @flags
+$previous = $env:ELECTRON_RUN_AS_NODE
+try {
+    $env:ELECTRON_RUN_AS_NODE = $null
+    & $electron $PSScriptRoot open $target @flags
+} finally {
+    $env:ELECTRON_RUN_AS_NODE = $previous
+}

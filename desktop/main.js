@@ -8,11 +8,12 @@ const {branch,local} = require('./branch')
 const github = require('./github')
 const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
-const { providers, shellOptions } = require('./providers')
+const { providers, shellOptions, quickShells, quickShellOptions } = require('./providers')
 const {connectSession} = require('../log/workspace')
 const {notify,uuid} = require('./queue')
 const {randomUUID} = require('node:crypto')
 const commands = providers()
+const shells = quickShells()
 const workspaces = new Map()
 const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
 const { preferences, trayIcon } = require('./background')
@@ -82,24 +83,7 @@ function disconnect(term) {
   term.connection?.close()
   for (const request of pending.values()) if (request.term === term) request.finish(null,'Session closed')
 }
-function spawnPane({workspace, cwd, terminals, connected}, id, command) {
-  const provider = commands.get(command)
-  let term
-  const connection = connected && ['codex','claude'].includes(provider.command) ?
-    connectSession((name,args) => relay(workspace,id,term,name,args)) : null
-  try {
-    const {args,env} = shellOptions(provider, process.env, connection?.key)
-    term = require('node-pty').spawn(shell, args, {
-      cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
-    })
-    term.connection = connection
-    if (provider.command==='codex') {
-      term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
-    }
-  } catch (error) {
-    connection?.close()
-    throw error
-  }
+function attachPtyHandlers(workspace, terminals, id, term, cwd) {
   term.directory = cwd
   terminals.set(id, term)
   let queue = '', timer
@@ -121,6 +105,33 @@ function spawnPane({workspace, cwd, terminals, connected}, id, command) {
     terminals.delete(id)
     send('pty:exit', { workspace, id, exitCode })
   })
+}
+function spawnPane({workspace, cwd, terminals, connected}, id, command) {
+  const provider = commands.get(command)
+  let term
+  const connection = connected && ['codex','claude'].includes(provider.command) ?
+    connectSession((name,args) => relay(workspace,id,term,name,args)) : null
+  try {
+    const {args,env} = shellOptions(provider, process.env, connection?.key)
+    term = require('node-pty').spawn(shell, args, {
+      cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+    })
+    term.connection = connection
+    if (provider.command==='codex') {
+      term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
+    }
+  } catch (error) {
+    connection?.close()
+    throw error
+  }
+  attachPtyHandlers(workspace, terminals, id, term, cwd)
+}
+function spawnQuickTerminal({workspace, cwd, terminals}, id, shellDef) {
+  const {exe, args, env} = quickShellOptions(shellDef, process.env)
+  const term = require('node-pty').spawn(exe, args, {
+    cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+  })
+  attachPtyHandlers(workspace, terminals, id, term, cwd)
 }
 function stopWorkspace({workspace, terminals}) {
   workspaces.delete(workspace)
@@ -241,7 +252,7 @@ handle('initial', () => {
   recovering = false
   const notice = recovery
   recovery = ''
-  return { launch, notice, version:app.getVersion(), commands:[...commands.keys()], background:backgroundSettings() }
+  return { launch, notice, version:app.getVersion(), commands:[...commands.keys()], shells:[...shells.keys()], background:backgroundSettings() }
 })
 handle('background:change', (key, value) => {
   if (typeof value !== 'boolean') throw Error('Invalid background preference.')
@@ -340,9 +351,9 @@ handle('start', (workspace, folder, team, connected = false) => {
   if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
       !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
   const cwd = workspaceDirectory(folder)
-  const existing = [...workspaces.values()].find(w => w.cwd.toLowerCase() === cwd.toLowerCase())
+  const existing = [...workspaces.values()].find(w => w.kind !== 'terminal' && w.cwd.toLowerCase() === cwd.toLowerCase())
   if (existing) return {existing:existing.workspace}
-  const w = {workspace, cwd, connected:connected === true, paneCount:team.length, terminals:new Map()}
+  const w = {workspace, cwd, kind:'workspace', connected:connected === true, paneCount:team.length, terminals:new Map()}
   try {
     team.forEach((command, id) => spawnPane(w, id, command))
   } catch (error) {
@@ -351,6 +362,21 @@ handle('start', (workspace, folder, team, connected = false) => {
   }
   workspaces.set(workspace, w)
   return {cwd}
+})
+handle('terminal:start', (workspace, shellName = 'PowerShell', folder = '') => {
+  if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
+  const shellDef = shells.get(shellName)
+  if (!shellDef) throw Error('Invalid terminal shell')
+  const cwd = workspaceDirectory(folder || require('node:os').homedir())
+  const w = {workspace, cwd, kind:'terminal', shellName, connected:false, paneCount:1, terminals:new Map()}
+  try {
+    spawnQuickTerminal(w, 0, shellDef)
+  } catch (error) {
+    stopWorkspace(w)
+    throw error
+  }
+  workspaces.set(workspace, w)
+  return {cwd, shell:shellName}
 })
 handle('session:new', (workspace, id, command) => {
   const w = workspaces.get(workspace)
@@ -376,7 +402,12 @@ handle('session:stop', (workspace, id) => {
 handle('stop', workspace => {
   const w = workspaces.get(workspace)
   if (!w) throw Error('Unknown workspace')
-  if (w.terminals.size && !confirm('Stop this workspace?', w.cwd + '\n\nThis stops its visible and parked shells and clears its messages. Other workspaces stay open.', 'Stop terminals')) return false
+  const heading = w.kind === 'terminal' ? 'Close this terminal?' : 'Stop this workspace?'
+  const detail = w.kind === 'terminal' ?
+    w.shellName + ' · ' + w.cwd + '\n\nThis closes the running shell. Other tabs stay open.' :
+    w.cwd + '\n\nThis stops its visible and parked shells and clears its messages. Other workspaces stay open.'
+  const accept = w.kind === 'terminal' ? 'Close terminal' : 'Stop terminals'
+  if (w.terminals.size && !confirm(heading, detail, accept)) return false
   stopWorkspace(w)
   return true
 })

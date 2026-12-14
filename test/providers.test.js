@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const {execFileSync} = require('node:child_process')
-const {providers,shellOptions} = require('../desktop/providers')
+const {providers,shellOptions,quickShells,quickShellOptions} = require('../desktop/providers')
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(),"kin user's home "))
@@ -48,4 +48,23 @@ test('agy launches the local installation when PowerShell has a stale PATH',{ski
     env:{...env,LOCALAPPDATA:home},encoding:'utf8'
   })
   assert.equal(result.trim().toLowerCase(),os.hostname().toLowerCase())
+})
+
+test('quick shells expose PowerShell, Command Prompt and optional PowerShell 7 with sanitized environments', t=>{
+  const dir=fixture(t)
+  const parent={SystemRoot:'C:\\Windows',Path:dir,ProgramFiles:dir,KIN_SESSION:'leak',ELECTRON_RUN_AS_NODE:'1'}
+  const basic=quickShells(parent)
+  assert.deepEqual([...basic.keys()],['PowerShell','Command Prompt'])
+  const cmd=quickShellOptions(basic.get('Command Prompt'),parent)
+  assert.match(cmd.exe,/cmd\.exe$/i)
+  assert.deepEqual(cmd.args,[])
+  assert.equal(cmd.env.KIN_SESSION,undefined)
+  assert.equal(cmd.env.ELECTRON_RUN_AS_NODE,undefined)
+  const ps=quickShellOptions(basic.get('PowerShell'),parent)
+  assert.match(ps.exe,/powershell\.exe$/i)
+  assert.ok(ps.args.includes('-NoExit'))
+  assert.equal(ps.env.KIN_SESSION,undefined)
+  fs.writeFileSync(path.join(dir,'pwsh.exe'),'')
+  const withPwsh=quickShells(parent)
+  assert.deepEqual([...withPwsh.keys()],['PowerShell','Command Prompt','PowerShell 7'])
 })

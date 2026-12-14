@@ -33,21 +33,39 @@ test('nested log folders group into their parent while distinct worktrees stay s
   fs.writeFileSync(path.join(metadata,'HEAD'),'a'.repeat(40))
   assert.equal(await branch(other),'Detached · aaaaaaaa')
 })
-test('five hour readings only include fresh Codex percentages for the chosen home',async t=>{
-  const now=Date.now(),stamp=new Date(now).toISOString(),reset=(Math.floor(now/1000)+1000)*1000
-  function record(used,minutes=300){
-    return JSON.stringify({timestamp:stamp,type:'event_msg',payload:{type:'token_count',rate_limits:{
-      limit_id:'codex',primary:{used_percent:used,window_minutes:minutes,resets_at:reset/1000}
-    }}})
+test('five hour and weekly readings include fresh Codex percentages for the chosen home',async t=>{
+  const now=Date.now(),stamp=new Date(now).toISOString()
+  const reset5h=(Math.floor(now/1000)+1000)*1000
+  const reset7d=(Math.floor(now/1000)+86400*3)*1000
+  function record(used,minutes=300,reset=minutes===300?reset5h:reset7d,secondary=null,at=stamp){
+    const rate_limits={limit_id:'codex',primary:{used_percent:used,window_minutes:minutes,resets_at:reset/1000}}
+    if(secondary)rate_limits.secondary=secondary
+    return JSON.stringify({timestamp:at,type:'event_msg',payload:{type:'token_count',rate_limits}})
   }
   for(const value of [10,82,100]){
     const home=fixture(t),dir=path.join(home,'sessions',...stamp.slice(0,10).split('-'))
     fs.mkdirSync(dir,{recursive:true})
-    fs.writeFileSync(path.join(dir,'rollout-test.jsonl'),[record(20),record(value),record(77,10080),'invalid'].join('\n'))
-    assert.deepEqual(await usage(home,now),{left:100-value,reset,at:now})
+    fs.writeFileSync(path.join(dir,'rollout-test.jsonl'),[
+      record(20),
+      record(value,300,reset5h,{used_percent:36,window_minutes:10080,resets_at:reset7d/1000}),
+      'invalid'
+    ].join('\n'))
+    assert.deepEqual(await usage(home,now),{
+      fiveHour:{left:100-value,reset:reset5h,at:now},
+      weekly:{left:64,reset:reset7d,at:now}
+    })
   }
+  // Weekly reading from 2 days ago survives even when the 5h window has expired.
+  const older=now-2*86400000,olderStamp=new Date(older).toISOString()
+  const homeOld=fixture(t),dirOld=path.join(homeOld,'sessions',...olderStamp.slice(0,10).split('-'))
+  fs.mkdirSync(dirOld,{recursive:true})
+  fs.writeFileSync(path.join(dirOld,'rollout-older.jsonl'),record(40,300,older+3600000,{used_percent:25,window_minutes:10080,resets_at:reset7d/1000},olderStamp))
+  assert.deepEqual(await usage(homeOld,now),{
+    fiveHour:null,
+    weekly:{left:75,reset:reset7d,at:older}
+  })
   assert.equal(latestLimit(record(101),now),null)
-  assert.equal(latestLimit(record(30),reset),null)
+  assert.equal(latestLimit(record(30,300,reset5h),reset5h),null)
 })
 test('Kin tools authenticate a particular session, reject spoofing and revoke on stop',async t=>{
   const received=[]

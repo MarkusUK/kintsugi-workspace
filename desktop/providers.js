@@ -62,4 +62,40 @@ function shellOptions({command, codexHome}, parent = process.env, session) {
   return {args, env}
 }
 
-module.exports = {providers, shellOptions}
+function findPwsh(parent = process.env) {
+  const dirs = (parent.Path || parent.PATH || '').split(';').filter(p => path.isAbsolute(p))
+  for (const dir of [...dirs, path.join(parent.ProgramFiles || '', 'PowerShell', '7')]) {
+    if (!dir) continue
+    const candidate = path.join(dir, 'pwsh.exe')
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+function quickShells(parent = process.env) {
+  const sys = path.join(parent.SystemRoot || process.env.SystemRoot || 'C:\\Windows', 'System32')
+  const shells = new Map([
+    ['PowerShell', { exe: path.join(sys, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), kind: 'powershell' }],
+    ['Command Prompt', { exe: path.join(sys, 'cmd.exe'), kind: 'cmd' }]
+  ])
+  const pwsh = findPwsh(parent)
+  if (pwsh) shells.set('PowerShell 7', { exe: pwsh, kind: 'powershell' })
+  return shells
+}
+
+function quickShellOptions(shellDef, parent = process.env) {
+  const env = { ...parent }
+  for (const key of Object.keys(env)) {
+    if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$)/i.test(key)) delete env[key]
+  }
+  delete env.KIN_SESSION
+  if (shellDef.kind === 'cmd') {
+    return { exe: shellDef.exe, args: [], env }
+  }
+  const prompt = "$global:KinPrompt = $function:prompt; function global:prompt { " +
+    "$result = & $global:KinPrompt; if ($PWD.Provider.Name -eq 'FileSystem') { " +
+    "[Console]::Write(([char]27).ToString() + ']9;9;' + $PWD.Path + [char]7) }; $result }; "
+  return { exe: shellDef.exe, args: ['-NoLogo', '-NoExit', '-Command', prompt], env }
+}
+
+module.exports = {providers, shellOptions, quickShells, quickShellOptions}

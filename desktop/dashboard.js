@@ -19,10 +19,38 @@ const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
 let logRepos=[], appVersion=''
 let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
 let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
-let showEmpty=true, toastTimer, syncTimer, fingerprint=''
+let showEmpty=true, showAllProjects=false, toastTimer, syncTimer, fingerprint=''
+const PROJECT_LIMIT=10
 const openIds = new Set()
 const repo = () => data.repos.find(r=>keyOf(r)===selected)
-const visibleRepos = () => data.repos.filter(r=>r.count || r.added || showEmpty || keyOf(r)===selected)
+const visibleRepos = () => data.repos.filter(r=>r.count || r.added || isProjectPinned(r) || workspaceFor(r.repoPath) || showEmpty || keyOf(r)===selected)
+function orderedRepos(){
+  const repos=[...visibleRepos()]
+  const seen=new Set(repos.map(r=>keyOf(r)))
+  for(const w of teams.values()){
+    if(w.kind==='terminal')continue
+    const tp=teamProject(w)
+    if(!tp)continue
+    const key=keyOf(tp)
+    if(!seen.has(key)){seen.add(key);repos.push({...tp,count:0})}
+  }
+  const pinnedKeys=pinnedProjectKeys()
+  const pinOrder=r=>{
+    const idx=pinnedKeys.indexOf(keyOf(r))
+    return idx===-1?Number.MAX_SAFE_INTEGER:idx
+  }
+  const rank=r=>{
+    const open=!!workspaceFor(r.repoPath)
+    const pin=pinOrder(r)!==Infinity
+    if(open&&pin)return 0
+    if(open)return 1
+    if(pin)return 2
+    return 3
+  }
+  return repos.map((r,i)=>({r,i,tier:rank(r),pin:pinOrder(r)}))
+    .sort((a,b)=>a.tier-b.tier||a.pin-b.pin||a.i-b.i)
+    .map(x=>x.r)
+}
 function toast(message){
   clearTimeout(toastTimer)
   $('#toast').textContent=message
@@ -63,7 +91,8 @@ async function refresh(){
       logRepos=[...index.values()]
       data={...snapshot,repos:withFolders(logRepos)}
       fingerprint=signature
-      if(selected&&!repo()&&page!=='project'&&!(team&&selected===keyOf(teamProject())))selected=''
+      const tp=teamProject()
+      if(selected&&!repo()&&page!=='project'&&!(tp&&selected===keyOf(tp)))selected=''
       if(previous&&((page==='settings'&&$('#settingsForm'))||page==='memory'))sidebar()
       else render()
     }else updateConnection()
@@ -98,43 +127,41 @@ function updateConnection(){
   const node=$('#connection')
   if(!node)return
   node.classList.toggle('offline',!online)
-  node.innerHTML=`<i></i> ${online?'Log connected':'Log offline'} ${icon('reset')}`
-  node.title=online?`Refresh · ${logStatus()} · ${updated?clock(updated):''}`:'Retry · '+errorMessage
+  node.innerHTML=`<i></i><span>${online?'Log connected':'Log offline'}</span>`
+  node.title=online?`${logStatus()}${updated?' · '+clock(updated):''}`:errorMessage||'Log offline'
 }
 
-// Only render complete rows. Keep the selected checkout visible even at the
-// minimum window height, and leave the full list accessible from the heading.
-function fitShortcuts(){
-  const box=$('.shortcuts')
-  if(!box?.clientHeight)return
-  const rows=Math.floor(box.clientHeight/parseFloat(getComputedStyle(box).gridAutoRows))
-  if(box.dataset.rows===String(rows))return
-  box.dataset.rows=rows
-  const repos=visibleRepos()
-  const shortcuts=repos.slice(0,rows)
-  const current=repo()
-  if(rows&&current&&!shortcuts.includes(current))shortcuts[rows-1]=current
-  $('#allProjects').hidden=repos.length<=rows
-  box.innerHTML=shortcuts.map(r=>{
-    const index=data.repos.indexOf(r)
-    const duplicate=repos.some(other=>other!==r&&other.name===r.name)
-    const parent=r.repoPath?.split(/[\\/]/).at(-2)||'History'
-    const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name+(duplicate?' · '+parent:''))+'</span>','projectName',r.repoPath||r.name)
-    const w=workspaceFor(r.repoPath)
-    const count=w?.alive.filter(Boolean).length||0
-    const status=count?' · '+count+' running terminal'+(count===1?'':'s'):''
-    const title=(w?'Return to workspace for ':'Open workspace for ')+r.name+status
-    const start=r.repoPath?btn('launch:'+index,icon('desk'),'tool'+(count?' liveWorkspace':''),title):''
-    return '<div class="shortcut '+(keyOf(r)===selected?'current':'')+'">'+open+start+'</div>'
-  }).join('')
-}
-function refreshWorkspaceIndicators(){
+function renderShortcuts(){
   const box=$('.shortcuts')
   if(!box)return
-  delete box.dataset.rows
-  fitShortcuts()
+  const repos=orderedRepos()
+  const total=repos.length
+  const limited=!showAllProjects&&total>PROJECT_LIMIT
+  const shortcuts=limited?repos.slice(0,PROJECT_LIMIT):repos
+  const rows=shortcuts.map(r=>{
+    const index=data.repos.indexOf(r)
+    const key=keyOf(r)
+    const isPinned=isProjectPinned(r)
+    const duplicate=repos.some(other=>other!==r&&other.name===r.name)
+    const parent=r.repoPath?.split(/[\\/]/).at(-2)||'History'
+    const w=workspaceFor(r.repoPath)
+    const openAction=index>=0?'repo:'+index:w?'resume:'+w.id:''
+    const open=btn(openAction,icon('folder')+'<span>'+h(r.name+(duplicate?' · '+parent:''))+'</span>','projectName',r.repoPath||r.name)
+    const pinBtn=btn('pinProject:'+encodeURIComponent(key),icon('pin'),'tool pinProject'+(isPinned?' isPinned':''),isPinned?'Unpin '+r.name:'Pin '+r.name)
+    const count=w?.alive?.filter(Boolean).length||0
+    const working=w&&isWorkspaceWorking(w)
+    const status=count?' · '+count+' running terminal'+(count===1?'':'s')+(working?' · Working':''):''
+    const title=(w?'Return to workspace for ':'Open workspace for ')+r.name+status
+    const startAction=w?'resume:'+w.id:index>=0?'launch:'+index:''
+    const start=r.repoPath&&startAction?btn(startAction,icon('desk'),'tool launchWorkspace'+(count?' liveWorkspace':'')+(working?' working':''),title):''
+    return '<div class="shortcut'+(key===selected?' current':'')+(w?' openWorkspace':'')+(isPinned?' pinnedProject':'')+'">'+open+pinBtn+start+'</div>'
+  }).join('')
+  const toggle=total>PROJECT_LIMIT?btn('toggleProjects',showAllProjects?'Show less':'Show more ('+(total-PROJECT_LIMIT)+')','moreProjects'):''
+  box.innerHTML=rows+toggle
 }
-const shortcutObserver=new ResizeObserver(fitShortcuts)
+function refreshWorkspaceIndicators(){
+  renderShortcuts()
+}
 const shell=$('#shell')
 shell.classList.toggle('collapsed',localStorage.getItem('kin.sidebarCollapsed')==='true')
 function toggleSidebar(){
@@ -146,20 +173,19 @@ function toggleSidebar(){
   else $('aside [data-action=toggleSidebar]').focus({preventScroll:true})
 }
 function sidebar(){
-  shortcutObserver.disconnect()
   const collapsed=shell.classList.contains('collapsed')
   $('aside').innerHTML=`<div class="sidebarHead">${logo}${tool('toggleSidebar','menu',collapsed?'Show sidebar':'Collapse sidebar')}</div>
-    <button type="button" data-action="refresh" id="connection" class="status" aria-label="Refresh activity"></button>
     <nav>${Object.entries(pages).map(([id,[symbol,name]])=>
     btn('page:'+id,icon(symbol)+'<span>'+name+'</span>',id===page?'current':'',collapsed?name:'')).join('')}</nav>
     <div class="projects"><small>Projects</small>
-    <button id="allProjects" data-action="page:repositories" class="link" hidden>All ${visibleRepos().length}</button>
     ${tool('addProject','plus','Add local project')}</div>
     <div class="shortcuts"></div>
-    <div class="versionStrip">Kintsugi <span>v${h(appVersion)}</span></div>`
+    <div class="sidebarFoot">
+      <div id="connection" class="status" role="status"></div>
+      <div class="versionStrip">Kintsugi <span>v${h(appVersion)}</span></div>
+    </div>`
   updateConnection()
-  fitShortcuts()
-  shortcutObserver.observe($('.shortcuts'))
+  renderShortcuts()
 }
 function hero(title,subtitle,kicker){
   return `<div class="hero"><div class="picture">${art.kin}</div><div class="intro"><small>${kicker}</small><h1>${title}</h1><p>${subtitle}</p></div></div>`
@@ -179,14 +205,18 @@ function dashboard(){
     ['Total entries',data.entries.length,'book','all'],['Repositories',data.repos.length,'folder','page:repositories']]
   return hero(`Good ${greeting}<span>.</span>`,`${active} project${active===1?'':'s'} with logged work · ${byAgent.size} agent${byAgent.size===1?'':'s'} in history`,
     now.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'}))+
-    titleRow('Overview',button('new','Log entry','plus')+button('addWorkspace','Open workspace','desk','cta'))+
+    titleRow('Overview',button('new','Log entry','plus')+
+      `<div class="quickTermSplit">${button('quickTerminal:PowerShell','New terminal','terminal','quickTermCta')}${btn('quickTermMenu','▾','tool quickTermCaret','Choose terminal shell')}</div>`+
+      button('addWorkspace','Open workspace','desk','cta'))+
     `<div class="metrics">${summaries.map(([name,n,s,a])=>btn(a,`${icon(s)}<span>${name}</span><b>${n}</b>${icon('arrow')}`)).join('')}</div>
     <div class="lower"><section>${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
     ${recent.map(e=>btn('entry:'+data.entries.indexOf(e),`${badge(e.agent)}<span><strong>${h(e.title)}</strong><span class="muted">${h(e.repo)} · ${h(label(e.agent))} ${h(e.model)}</span></span><time>${day(e.timestamp)===today()?clock(e.timestamp):day(e.timestamp)}</time>${icon('next')}`,'entryLink')).join('')||emptyState()}</section>
     <section>${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}
     ${titleRow('Workspaces')}${teams.size?[...teams.values()].map(w=>{
       const count=w.alive.filter(Boolean).length
-      return btn('resume:'+w.id,`<strong>${h(projectName(w.cwd))}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint')
+      const isTerm=w.kind==='terminal'
+      const title=isTerm?w.shellName:projectName(w.cwd)
+      return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':''))
     }).join(''):btn('page:workspace','Choose a project to start a workspace.','hint')}</section></div>`
 }
 function emptyState(){
@@ -198,7 +228,8 @@ let dayOnly=false
 function activity(){
   const list=[...new Set(data.entries.map(e=>e.agent))]
   const picker=repo()
-  const workspaceOption=!picker&&team&&selected===keyOf(teamProject())?option(selected,team.cwd,selected):''
+  const tp=teamProject()
+  const workspaceOption=!picker&&tp&&selected===keyOf(tp)?option(selected,tp.repoPath,selected):''
   return titleRow('Activity journal',button('new','Log entry','plus','cta'))+
     `<div class="controls"><input type="search" placeholder="Search work, branches, files…" aria-label="Search activity" value="${h(query)}">
     <select id="repo" aria-label="Repository">${option('','All repositories')}${workspaceOption}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
@@ -239,7 +270,7 @@ function repositories(){
     visibleRepos().map(r=>{
       const index=data.repos.indexOf(r)
       const w=workspaceFor(r.repoPath)
-      const count=w?.alive.filter(Boolean).length||0
+      const count=w?.alive?.filter(Boolean).length||0
       const status=w?`<span class="repoStatus${count?' running':''}">${count?count+' terminal'+(count===1?'':'s')+' running':'Open · all exited'}</span>`:''
       const open=w?btn('resume:'+w.id,'Return to workspace','link'):r.repoPath?btn('launch:'+index,'Open workspace','link'):''
       return `<div class="registry">${btn('repo:'+index,`${icon('folder')}<span><strong>${h(r.name)}${status}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
@@ -345,6 +376,8 @@ async function action(value,button){
   if(type==='today')return journal('','',true)
   if(type==='agent')return journal('',decodeURIComponent(arg))
   if(type==='repo')return openProject(data.repos[arg])
+  if(type==='pinProject')return toggleProjectPin(decodeURIComponent(arg))
+  if(type==='toggleProjects'){showAllProjects=!showAllProjects;return renderShortcuts()}
   if(type==='addProject')return addProject()
   if(type==='entry'){journal(page==='project'?selected:'');openIds.add(e.id);timeline();$('#timeline [aria-expanded=true]')?.scrollIntoView({block:'center'});return}
   if(type==='refresh'){fingerprint='';await refresh();if(page==='settings')toast(online?'Log connected':'Log offline');return}

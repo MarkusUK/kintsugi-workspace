@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('kin', {
   directory: (workspace, id, dir) => ipcRenderer.send('pty:directory', workspace, id, dir),
   resolveFolder: call('resolveFolder'), folder: call('folder'), copy: call('copy'), paste: call('paste'), fullscreen: call('fullscreen'),
   newSession: call('session:new'), endSession: call('session:stop'),
-  start: call('start'), stop: call('stop'), powershell: call('powershell'),
+  start: call('start'), quickTerminal: call('terminal:start'), stop: call('stop'), powershell: call('powershell'),
   fullscreenChanged: listen('fullscreen:changed'),
   input: (workspace, id, data) => ipcRenderer.send('pty:input', workspace, id, data),
   resize: (workspace, id, cols, rows) => ipcRenderer.send('pty:resize', workspace, id, cols, rows),

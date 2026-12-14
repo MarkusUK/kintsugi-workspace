@@ -358,6 +358,8 @@ dialog .heading{overflow-wrap:anywhere}
 .strip .switcher{font-size:12px;gap:6px;min-width:0}
 .switcher span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .strip .tool{width:auto;gap:3px}
+.strip [data-action^="closePane:"]:hover{color:#f1a68d}
+.bar .addPaneBtn{gap:5px;color:var(--accent)}
 .strip .paneInbox{height:21px;padding:0 6px;border-radius:5px;gap:4px;font-size:11px;font-weight:600;color:var(--muted)}
 .strip .paneInbox.hasUnread{background:#342a1b;border:1px solid #7c6338;color:var(--accent)}
 .strip .paneInbox.hasUnread:hover{background:#433520;border-color:var(--accent)}
@@ -430,6 +432,7 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .choiceMeta .ico{width:14px}
 .chosenProject .link{margin-left:auto}
 .layoutPicker{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.layoutPicker.twoPanePicker{grid-template-columns:repeat(2,minmax(0,1fr))}
 .layoutPicker label{position:relative;display:grid;justify-items:center;gap:6px;padding:10px 2px;margin:0;border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--muted);cursor:pointer}
 .layoutPicker label:hover,.layoutPicker label:has(:checked){background:var(--chip);border-color:var(--accent);color:var(--accent)}
 .layoutPicker label:focus-within{outline:1px solid var(--accent);outline-offset:2px}

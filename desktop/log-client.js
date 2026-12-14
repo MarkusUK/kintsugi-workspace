@@ -84,11 +84,28 @@ class LogClient {
   async snapshot() {
     this.starting ??= this.ensure().finally(() => { this.starting = null })
     const status = await this.starting
-    const data = await request('/api/entries')
+    const headers = this.lastEtag ? { 'If-None-Match': this.lastEtag } : {}
+    const response = await fetch(address + '/api/entries', {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000), headers
+    })
+    if (response.status === 304 && this.lastSnapshot) {
+      this.subscribe()
+      return { ...this.lastSnapshot, address, dataDir: status.dataDir, managed: status.pid === this.child?.pid, etag: this.lastEtag }
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      throw Error(body?.error || `Kintsugi Log returned ${response.status}. Refresh before trying again.`)
+    }
+    const data = await response.json()
     if (!Array.isArray(data.entries) || !Array.isArray(data.repos)) throw Error('Invalid Log response')
     await require('./branch').groupProjects(data)
+    const etag = response.headers.get('etag') || ''
+    if (etag) {
+      this.lastEtag = etag
+      this.lastSnapshot = data
+    }
     this.subscribe()
-    return { ...data, address, dataDir: status.dataDir, managed: status.pid === this.child?.pid }
+    return { ...data, address, dataDir: status.dataDir, managed: status.pid === this.child?.pid, etag }
   }
 
   async change(action, data) {

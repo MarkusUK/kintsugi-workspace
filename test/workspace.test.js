@@ -7,7 +7,6 @@ const path=require('node:path')
 const {branch,groupProjects}=require('../desktop/branch')
 const {usage,latestLimit,parseAgyUsage,agyUsage,parseClaudeUsage,parseClaudeCachedUtilization,claudeUsage}=require('../desktop/usage')
 const {shellOptions}=require('../desktop/providers')
-const {notify}=require('../desktop/queue')
 const {connectSession,call,tools}=require('../log/workspace')
 const {execFileSync,execFile}=require('node:child_process')
 
@@ -261,21 +260,4 @@ test('Codex and Claude receive per-launch configuration without putting the cred
       assert.equal(env.CODEX_HOME,home)
     }
   }
-})
-test('only a user-selected thread UUID and a fixed prompt reach the Codex queue',async t=>{
-  const home=fixture(t)
-  const id='aaaa0000-0000-0000-0000-000000000000'
-  fs.writeFileSync(path.join(home,'codex.exe'),'')
-  let calls=0
-  const exec=async (exe,args,options)=>{
-    assert.equal(exe,path.join(home,'codex.exe'))
-    assert.equal(options.env.CODEX_HOME,home)
-    assert.deepEqual(args.slice(0,4),['queue','--thread',id,'--message'])
-    assert.match(args[4],/get_messages/)
-    assert.equal(args.length,5)
-    calls++
-  }
-  await assert.rejects(notify(id+'; extra',home,{PATH:home},exec),/Invalid/)
-  await notify(id,home,{PATH:home},exec)
-  assert.equal(calls,1)
 })

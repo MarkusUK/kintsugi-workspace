@@ -1,6 +1,11 @@
 'use strict'
 // The working set belongs to this desktop profile. Logs and terminal output never enter it automatically.
-const folderList=()=>JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
+const folderList=()=>{
+  try{
+    const list=JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
+    return Array.isArray(list)?list:[]
+  }catch{return []}
+}
 const pinnedProjectKeys=()=>{
   try{
     const list=JSON.parse(localStorage.getItem('kin.pinnedProjects.v1')||'[]')
@@ -50,9 +55,10 @@ function setProject(value){
   project=value||inbox
 }
 function records(){
-  const saved=JSON.parse(localStorage.getItem('kin.projects.v1')||'[]')
-  if(!Array.isArray(saved))throw Error('Could not read your local projects.')
-  return saved
+  try{
+    const saved=JSON.parse(localStorage.getItem('kin.projects.v1')||'[]')
+    return Array.isArray(saved)?saved:[]
+  }catch{return []}
 }
 function projectChoices(){
   const projects=new Map([['inbox',inbox]])

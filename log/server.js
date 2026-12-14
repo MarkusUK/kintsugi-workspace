@@ -49,7 +49,10 @@ let repoCache = {
   ts: 0,
   result: { repos: [], dirStatus: [] }
 };
+let repoScanInflight = null;
+let stateVersion = 1;
 const REPO_CACHE_TTL_MS = 90000;
+const fsp = fs.promises;
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -146,20 +149,21 @@ function saveSettings(partial) {
   const merged = normalizeSettings({ ...current, ...partial });
   safeWriteFile(SETTINGS_FILE, JSON.stringify(merged, null, 2) + '\n');
   repoCache.ts = 0;
+  stateVersion++;
   return merged;
 }
 
-function readGitBranch(repoDir) {
+async function readGitBranch(repoDir) {
   try {
     const dotGit = path.join(repoDir, '.git');
-    const stat = fs.statSync(dotGit);
+    const stat = await fsp.stat(dotGit);
     let headPath = '';
 
     if (stat.isDirectory()) {
       headPath = path.join(dotGit, 'HEAD');
     } else if (stat.isFile()) {
       // Git worktree / submodule pointer file: "gitdir: ..."
-      const pointer = fs.readFileSync(dotGit, 'utf8').trim();
+      const pointer = (await fsp.readFile(dotGit, 'utf8')).trim();
       const match = pointer.match(/^gitdir:\s*(.+)$/i);
       if (match) {
         const resolved = path.resolve(repoDir, match[1].trim());
@@ -167,8 +171,8 @@ function readGitBranch(repoDir) {
       }
     }
 
-    if (!headPath || !fs.existsSync(headPath)) return '';
-    const head = fs.readFileSync(headPath, 'utf8').trim();
+    if (!headPath) return '';
+    const head = (await fsp.readFile(headPath, 'utf8')).trim();
     if (head.startsWith('ref:')) {
       const ref = head.slice(4).trim();
       return ref.replace(/^refs\/heads\//, '');
@@ -179,7 +183,7 @@ function readGitBranch(repoDir) {
   }
 }
 
-function discoverRepos(force = false) {
+async function discoverRepos(force = false) {
   const settings = readSettings();
   if (!settings.autoScan || settings.scanDirs.length === 0) {
     return { repos: [], dirStatus: [] };
@@ -189,90 +193,100 @@ function discoverRepos(force = false) {
   if (!force && now - repoCache.ts < REPO_CACHE_TTL_MS) {
     return repoCache.result;
   }
+  if (repoScanInflight && !force) return repoScanInflight;
 
-  const repos = [];
-  const seenPaths = new Set();
-  const dirStatus = [];
+  const scan = (async () => {
+    const repos = [];
+    const seenPaths = new Set();
+    const dirStatus = [];
 
-  for (const rawDir of settings.scanDirs) {
-    const rootDir = path.resolve(rawDir);
-    let exists = false;
-    try {
-      exists = fs.existsSync(rootDir) && fs.statSync(rootDir).isDirectory();
-    } catch (_) {
-      exists = false;
-    }
-
-    if (!exists) {
-      dirStatus.push({ path: rawDir, exists: false, foundCount: 0 });
-      continue;
-    }
-
-    let foundInRoot = 0;
-
-    function walk(currentDir, depth) {
-      let entries;
+    for (const rawDir of settings.scanDirs) {
+      const rootDir = path.resolve(rawDir);
+      let exists = false;
       try {
-        entries = fs.readdirSync(currentDir, { withFileTypes: true });
+        exists = (await fsp.stat(rootDir)).isDirectory();
       } catch (_) {
-        return;
+        exists = false;
       }
 
-      for (const dirent of entries) {
-        if (!dirent.isDirectory()) continue;
-        const name = dirent.name;
-        if (name.startsWith('.') || IGNORED_DIRS.has(name.toLowerCase())) continue;
+      if (!exists) {
+        dirStatus.push({ path: rawDir, exists: false, foundCount: 0 });
+        continue;
+      }
 
-        const fullPath = path.join(currentDir, name);
-        const normKey = fullPath.toLowerCase();
-        if (seenPaths.has(normKey)) continue;
+      let foundInRoot = 0;
 
-        let hasGit = false;
+      async function walk(currentDir, depth) {
+        let entries;
         try {
-          hasGit = fs.existsSync(path.join(fullPath, '.git'));
+          entries = await fsp.readdir(currentDir, { withFileTypes: true });
         } catch (_) {
-          hasGit = false;
+          return;
         }
 
-        if (hasGit) {
-          seenPaths.add(normKey);
-          repos.push({
-            name,
-            repoPath: fullPath,
-            branch: readGitBranch(fullPath),
-            discovered: true
-          });
-          foundInRoot++;
-          // Stop descending once a git repo root is found
-          continue;
-        }
+        for (const dirent of entries) {
+          if (!dirent.isDirectory()) continue;
+          const name = dirent.name;
+          if (name.startsWith('.') || IGNORED_DIRS.has(name.toLowerCase())) continue;
 
-        if (!settings.onlyGitRepos && depth === 1) {
-          seenPaths.add(normKey);
-          repos.push({
-            name,
-            repoPath: fullPath,
-            branch: '',
-            discovered: true
-          });
-          foundInRoot++;
-          continue;
-        }
+          const fullPath = path.join(currentDir, name);
+          const normKey = fullPath.toLowerCase();
+          if (seenPaths.has(normKey)) continue;
 
-        if (depth < settings.scanDepth) {
-          walk(fullPath, depth + 1);
+          let hasGit = false;
+          try {
+            await fsp.access(path.join(fullPath, '.git'));
+            hasGit = true;
+          } catch (_) {
+            hasGit = false;
+          }
+
+          if (hasGit) {
+            seenPaths.add(normKey);
+            repos.push({
+              name,
+              repoPath: fullPath,
+              branch: await readGitBranch(fullPath),
+              discovered: true
+            });
+            foundInRoot++;
+            // Stop descending once a git repo root is found
+            continue;
+          }
+
+          if (!settings.onlyGitRepos && depth === 1) {
+            seenPaths.add(normKey);
+            repos.push({
+              name,
+              repoPath: fullPath,
+              branch: '',
+              discovered: true
+            });
+            foundInRoot++;
+            continue;
+          }
+
+          if (depth < settings.scanDepth) {
+            await walk(fullPath, depth + 1);
+          }
         }
       }
+
+      await walk(rootDir, 1);
+      dirStatus.push({ path: rawDir, exists: true, foundCount: foundInRoot });
     }
 
-    walk(rootDir, 1);
-    dirStatus.push({ path: rawDir, exists: true, foundCount: foundInRoot });
-  }
+    repos.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const result = { repos, dirStatus };
+    repoCache = { ts: Date.now(), result };
+    stateVersion++;
+    return result;
+  })();
 
-  repos.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  const result = { repos, dirStatus };
-  repoCache = { ts: now, result };
-  return result;
+  repoScanInflight = scan.finally(() => {
+    if (repoScanInflight === scan) repoScanInflight = null;
+  });
+  return scan;
 }
 
 function readEntries(strict = false) {
@@ -343,6 +357,7 @@ function startFileWatcher() {
         const stat = fs.statSync(ENTRIES_FILE);
         if (stat.size !== lastFileSize) {
           lastFileSize = stat.size;
+          stateVersion++;
           broadcast('sync', { reason: 'file_changed', timestamp: new Date().toISOString() });
         }
       } catch (_) {}
@@ -350,13 +365,28 @@ function startFileWatcher() {
   });
 }
 
-function sendJson(res, statusCode, data) {
+function sendJson(res, statusCode, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    ...extraHeaders
   });
   res.end(body);
+}
+
+function entriesEtag() {
+  let eKey = '0:0', sKey = '0:0';
+  try {
+    const st = fs.statSync(ENTRIES_FILE);
+    eKey = `${Math.floor(st.mtimeMs)}:${st.size}`;
+  } catch {}
+  try {
+    const st = fs.statSync(SETTINGS_FILE);
+    sKey = `${Math.floor(st.mtimeMs)}:${st.size}`;
+  } catch {}
+  const dayKey = new Date().toISOString().slice(0, 10);
+  return `"v${stateVersion}-${eKey}-${sKey}-${repoCache.ts}-${dayKey}"`;
 }
 
 function readRequestBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -384,7 +414,7 @@ function readRequestBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
-function buildSummaryPayload(entries, forceScan = false) {
+async function buildSummaryPayload(entries, forceScan = false) {
   const repoMap = new Map();
 
   const agentCounts = Object.create(null);
@@ -417,7 +447,7 @@ function buildSummaryPayload(entries, forceScan = false) {
   }
 
   const settings = readSettings();
-  const discovered = discoverRepos(forceScan);
+  const discovered = await discoverRepos(forceScan);
 
   for (const d of discovered.repos) {
     const normPath = path.resolve(d.repoPath).toLowerCase();
@@ -523,7 +553,7 @@ const server = http.createServer(async (req, res) => {
   // Settings endpoints
   if (req.method === 'GET' && pathname === '/api/settings') {
     const settings = readSettings();
-    const discovered = discoverRepos(false);
+    const discovered = await discoverRepos(false);
     return sendJson(res, 200, {
       ok: true,
       settings,
@@ -539,7 +569,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readRequestBody(req);
       const settings = saveSettings(body);
-      const discovered = discoverRepos(true);
+      const discovered = await discoverRepos(true);
       broadcast('sync', { reason: 'settings_updated', timestamp: new Date().toISOString() });
       logInfo(`Updated settings: scanDirs=${JSON.stringify(settings.scanDirs)}, autoScan=${settings.autoScan}`);
       return sendJson(res, 200, {
@@ -559,7 +589,7 @@ const server = http.createServer(async (req, res) => {
   // Force rescan of local repo folders
   if (req.method === 'POST' && pathname === '/api/repos/rescan') {
     const entries = readEntries();
-    const full = buildSummaryPayload(entries, true);
+    const full = await buildSummaryPayload(entries, true);
     broadcast('sync', { reason: 'rescan', timestamp: new Date().toISOString() });
     return sendJson(res, 200, {
       ok: true,
@@ -571,12 +601,30 @@ const server = http.createServer(async (req, res) => {
 
   // GET all entries + merged discovered repos
   if (req.method === 'GET' && pathname === '/api/entries') {
-    let entries = readEntries();
     const repoFilter = urlObj.searchParams.get('repo');
     const agentFilter = urlObj.searchParams.get('agent');
     const limitParam = parseInt(urlObj.searchParams.get('limit') || '0', 10);
-
-    const fullPayload = buildSummaryPayload(entries, false);
+    const unfiltered = (!repoFilter || repoFilter === 'all') && (!agentFilter || agentFilter === 'all') && !(limitParam > 0);
+    if (unfiltered) {
+      await discoverRepos(false);
+      const etag = entriesEtag();
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+        res.end();
+        return;
+      }
+      const entries = readEntries();
+      const fullPayload = await buildSummaryPayload(entries, false);
+      return sendJson(res, 200, {
+        entries,
+        repos: fullPayload.repos,
+        settings: fullPayload.settings,
+        scanStatus: fullPayload.scanStatus,
+        stats: fullPayload.stats
+      }, { ETag: etag });
+    }
+    let entries = readEntries();
+    const fullPayload = await buildSummaryPayload(entries, false);
     if (repoFilter && repoFilter !== 'all') {
       entries = entries.filter((e) => e.repo.toLowerCase() === repoFilter.toLowerCase());
     }
@@ -604,6 +652,7 @@ const server = http.createServer(async (req, res) => {
       try {
         lastFileSize = fs.statSync(ENTRIES_FILE).size;
       } catch (_) {}
+      stateVersion++;
       broadcast('new_entry', entry);
       logInfo(`Logged [${entry.agent}] ${entry.repo}: ${entry.title}`);
       return sendJson(res, 201, { ok: true, entry });
@@ -628,6 +677,7 @@ const server = http.createServer(async (req, res) => {
         try {
           lastFileSize = fs.statSync(ENTRIES_FILE).size;
         } catch (_) {}
+        stateVersion++;
         broadcast('updated_entry', entries[idx]);
         return sendJson(res, 200, { ok: true, entry: entries[idx] });
       });
@@ -649,6 +699,7 @@ const server = http.createServer(async (req, res) => {
         try {
           lastFileSize = fs.statSync(ENTRIES_FILE).size;
         } catch (_) {}
+        stateVersion++;
         broadcast('deleted_entry', { id });
         return sendJson(res, 200, { ok: true, id });
       });
@@ -695,8 +746,9 @@ server.listen(PORT, HOST, () => {
     fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
   } catch (_) {}
   startFileWatcher();
-  const initialScan = discoverRepos(true);
-  logInfo(`KintsugiLog listening on http://${HOST}:${PORT} (data: ${DATA_DIR}, discovered repos: ${initialScan.repos.length})`);
+  discoverRepos(true).then(initialScan => {
+    logInfo(`KintsugiLog listening on http://${HOST}:${PORT} (data: ${DATA_DIR}, discovered repos: ${initialScan.repos.length})`);
+  }).catch(() => {});
 });
 
 function cleanup() {

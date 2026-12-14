@@ -17,7 +17,7 @@ async function workspaceRequest(w,id,name,args){
     case 'list_sessions':
       return {self:id+1,sessions:w.alive.flatMap((live,i)=>live?[{
         id:i+1,label:sessionName(w,i),pane:w.paneNames[w.slots.indexOf(i)]||'Parked',
-        branch:w.branches[i]?.branch||null,inbox:hasTools(w,i)?'MCP':'manual',promptArmed:!!w.armed?.[i]
+        branch:w.branches[i]?.branch||null,inbox:hasTools(w,i)?'MCP':'manual'
       }]:[])}
     case 'get_messages':{
       const deadline=Date.now()+1000*(args.waitSeconds||0)
@@ -35,12 +35,7 @@ async function workspaceRequest(w,id,name,args){
       const to=args.to-1
       const m=postMessageToSession(w,id,to,args.message,args.replyTo)
       toast(m.sender+' → '+m.recipient+' · Kin inbox')
-      if(w.armed?.[to]){
-        w.armed[to]=false
-        m.notification=await kin.notify(w.id,to)
-        if(m.notification)toast(m.notification)
-      }
-      return {id:m.id,to:m.recipient,delivery:m.notification||(hasTools(w,to)?'In inbox. Recipient must call get_messages.':'Manual inbox only. Requires user handoff.')}
+      return {id:m.id,to:m.recipient,delivery:hasTools(w,to)?'In inbox. Recipient must call get_messages.':'Manual inbox only. Requires user handoff.'}
     }
     case 'get_project_memory':return sharedNotes(w)
     case 'save_project_memory':return appendNote(w,id,args)

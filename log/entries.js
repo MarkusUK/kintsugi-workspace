@@ -67,18 +67,70 @@ function createEntry(payload) {
   };
 }
 
+const LOCK_STALE_MS = 10000;
+const LOCK_RETRY_MS = 2000;
+const LOCK_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms) {
+  Atomics.wait(LOCK_SLEEP_BUF, 0, 0, ms);
+}
+
+function isProcessDead(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return err.code === 'ESRCH';
+  }
+}
+
+function tryBreakStaleLock(lock, now) {
+  let stat;
+  try {
+    stat = fs.statSync(lock);
+  } catch (err) {
+    return err.code === 'ENOENT';
+  }
+  const ageMs = now - stat.mtimeMs;
+  let pid = NaN;
+  try {
+    pid = parseInt(fs.readFileSync(lock, 'utf8').trim(), 10);
+  } catch {}
+  if (ageMs > LOCK_STALE_MS || isProcessDead(pid)) {
+    try { fs.unlinkSync(lock); } catch (err) { if (err.code !== 'ENOENT') return false; }
+    return true;
+  }
+  return false;
+}
+
 // Cover the entire read/modify/rename, including a daemon starting during an offline append.
 function withHistoryLock(change) {
   fs.mkdirSync(DATA_DIR, {recursive:true});
   const lock = ENTRIES_FILE + '.lock';
-  try {
-    fs.writeFileSync(lock, String(process.pid), {flag:'wx'});
-  } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
-    throw Error('History is busy. Retry shortly. If all writers stopped, check ' + lock);
+  const deadline = Date.now() + LOCK_RETRY_MS;
+  let acquired = false;
+  while (true) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), {flag:'wx'});
+      acquired = true;
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      const now = Date.now();
+      if (tryBreakStaleLock(lock, now)) continue;
+      if (now >= deadline) {
+        throw Error('History is busy. Retry shortly. If all writers stopped, check ' + lock);
+      }
+      sleepSync(Math.min(40, Math.max(10, deadline - now)));
+    }
   }
   try { return change(); }
-  finally { fs.unlinkSync(lock); }
+  finally {
+    if (acquired) {
+      try { fs.unlinkSync(lock); } catch {}
+    }
+  }
 }
 
 function appendEntry(entry) {

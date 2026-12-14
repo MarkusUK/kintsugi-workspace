@@ -10,7 +10,6 @@ const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
 const { providers, shellOptions, quickShells, quickShellOptions } = require('./providers')
 const {connectSession} = require('../log/workspace')
-const {notify,uuid} = require('./queue')
 const {randomUUID} = require('node:crypto')
 const commands = providers()
 const shells = quickShells()
@@ -37,7 +36,8 @@ function send(event, data) {
 }
 const log = new LogClient(() => send('log:changed'))
 function trusted(event) {
-  return event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+  return !!window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+    event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
     event.senderFrame.url.split('#')[0] === localURL
 }
 function handle(name, callback) {
@@ -108,18 +108,31 @@ function disconnect(term) {
   term.connection?.close()
   for (const request of pending.values()) if (request.term === term) request.finish(null,'Session closed')
 }
+const PTY_HIGH_WATER = 256 * 1024
+const PTY_LOW_WATER = 64 * 1024
 function attachPtyHandlers(workspace, terminals, id, term, cwd) {
   term.directory = cwd
+  term.unackedBytes = 0
+  term.paused = false
   terminals.set(id, term)
   let queue = '', timer
   function flush() {
     timer = null
-    if (terminals.get(id) === term && queue) send('pty:data', { workspace, id, data: queue })
+    if (terminals.get(id) === term && queue) {
+      term.unackedBytes += queue.length
+      if (!term.paused && term.unackedBytes >= PTY_HIGH_WATER) {
+        try { term.pause(); term.paused = true } catch {}
+      }
+      send('pty:data', { workspace, id, data: queue })
+    }
     queue = ''
   }
   term.onData(chunk => {
     if (terminals.get(id) !== term) return
     queue += chunk
+    if (queue.length >= PTY_HIGH_WATER && !term.paused) {
+      try { term.pause(); term.paused = true } catch {}
+    }
     if (!timer) timer = setTimeout(flush, 12)
   })
   term.onExit(({ exitCode }) => {
@@ -403,22 +416,13 @@ ipcMain.on('pty:directory', (event, workspace, id, directory) => {
   const term = workspaces.get(workspace)?.terminals.get(id)
   if (term) term.directory = path.normalize(directory)
 })
-handle('inbox:arm', (workspace, id, thread) => {
+ipcMain.on('pty:ack', (event, workspace, id, bytes) => {
+  if (!trusted(event) || !Number.isInteger(bytes) || bytes <= 0) return
   const term = workspaces.get(workspace)?.terminals.get(id)
-  if (!term?.connection || !term.home) throw Error('Connect a Codex session first.')
-  if (typeof thread !== 'string' || (thread && !uuid.test(thread))) throw Error('Enter the session UUID shown by Codex /status.')
-  term.thread = thread
-})
-handle('inbox:notify', async (workspace,id) => {
-  const term = workspaces.get(workspace)?.terminals.get(id)
-  if (!term?.thread) return ''
-  const thread = term.thread
-  term.thread = ''
-  try {
-    await notify(thread,term.home)
-    return 'Inbox prompt queued with Codex'
-  } catch {
-    return 'Could not confirm Codex prompt. Check the inbox manually.'
+  if (!term) return
+  term.unackedBytes = Math.max(0, (term.unackedBytes || 0) - bytes)
+  if (term.paused && term.unackedBytes <= PTY_LOW_WATER) {
+    try { term.resume(); term.paused = false } catch {}
   }
 })
 let agyLimitCache = { at: 0, value: null, inflight: null }
@@ -437,12 +441,14 @@ handle('usage', async workspace => {
   const w = workspaces.get(workspace)
   if (!w) return []
   const accounts = new Map()
+  let claudePromise = null
   return Promise.all([...w.terminals].map(async ([id,term]) => {
     if (term.provider === 'agy') {
       return {id, limit: await readAgyLimit()}
     }
     if (term.provider === 'claude') {
-      return {id, limit: await require('./usage').claudeUsage().catch(() => null)}
+      claudePromise ??= require('./usage').claudeUsage().catch(() => null)
+      return {id, limit: await claudePromise}
     }
     const home = term.home
     if (!home) return {id}
@@ -516,34 +522,43 @@ handle('terminal:start', (workspace, shellName = 'PowerShell', folder = '') => {
   workspaces.set(workspace, w)
   return {cwd, shell:shellName}
 })
-handle('session:new', async (workspace, id, command) => {
+handle('session:new', async (workspace, id, command, mode = 'park', resume = false) => {
   const w = workspaces.get(workspace)
-  if (!w || !Number.isSafeInteger(id) || id < w.paneCount || w.terminals.has(id) ||
+  if (!w || w.kind === 'terminal' || !Number.isSafeInteger(id) || id < 0 || w.terminals.has(id) ||
       !commands.has(command)) throw Error('Invalid session')
   if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
+  const addingPane = mode === 'pane'
   if (!await askConfirm({
-    title: 'Start another session?',
+    title: addingPane ? 'Add pane to workspace?' : 'Start another session?',
     path: w.cwd,
     badge: 'Windows PowerShell · ' + command,
-    detail: 'The previous session stays open while parked. These processes share the checkout and your Windows permissions.',
-    accept: 'Start session', tone: 'cta', icon: 'terminal'
+    detail: addingPane
+      ? 'This opens a new pane in the current workspace. Processes share the checkout and your Windows permissions.'
+      : 'The previous session stays open while parked. These processes share the checkout and your Windows permissions.',
+    accept: addingPane ? 'Add pane' : 'Start session', tone: 'cta', icon: 'terminal'
   })) return false
-  spawnPane(w, id, command)
+  if (workspaces.get(workspace) !== w || w.terminals.has(id)) throw Error('Invalid session')
+  if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
+  const resumeMode = resume === true ? 'last' : resume === 'picker' ? 'picker' : false
+  spawnPane(w, id, command, resumeMode)
   return true
 })
 handle('session:stop', async (workspace, id) => {
-  const terminals = workspaces.get(workspace)?.terminals
-  if (!terminals) throw Error('Unknown workspace')
-  const term = terminals.get(id)
+  const w = workspaces.get(workspace)
+  if (!w) throw Error('Unknown workspace')
+  const term = w.terminals.get(id)
   if (!term) return true
   if (!await askConfirm({
     title: 'End session ' + (id + 1) + '?',
     detail: 'This will stop its shell and any running process.',
     accept: 'Stop session', tone: 'danger', icon: 'alert'
   })) return false
-  term.kill()
-  disconnect(term)
-  terminals.delete(id)
+  if (workspaces.get(workspace) !== w) return true
+  const live = w.terminals.get(id)
+  if (!live) return true
+  try { live.kill() } catch {}
+  disconnect(live)
+  w.terminals.delete(id)
   return true
 })
 handle('stop', async workspace => {

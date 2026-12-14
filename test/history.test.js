@@ -97,18 +97,28 @@ test('LogClient starts, reports validation errors, guards history and stops its 
   let notifications=0
   const client=new LogClient(()=>notifications++)
   try{
-    assert.ok((await client.snapshot()).managed)
+    const snap1=await client.snapshot()
+    assert.ok(snap1.managed)
+    assert.ok(snap1.etag)
+    const etagRes=await fetch(`http://127.0.0.1:${env.KINTSUGI_PORT}/api/entries`,{headers:{'If-None-Match':snap1.etag}})
+    assert.equal(etagRes.status,304)
     const entry={id:'forged',title:'test',summary:'summary',repo:'sample'}
     const a=(await client.change('add',entry)).entry
     const b=(await client.change('add',entry)).entry
     assert.notEqual(a.id,b.id)
     await client.change('update',{id:a.id,pinned:true})
-    assert.ok((await client.snapshot()).entries.find(x=>x.id===a.id).pinned)
+    const snap2=await client.snapshot()
+    assert.notEqual(snap2.etag,snap1.etag)
+    assert.ok(snap2.entries.find(x=>x.id===a.id).pinned)
     for(let i=0;!notifications&&i<30;i++)await pause(50)
     assert.ok(notifications)
     fs.writeFileSync(entries+'.lock','busy')
     await assert.rejects(client.change('delete',{id:a.id}),/busy/)
-    fs.unlinkSync(entries+'.lock')
+    // Stale locks (older than 10s or from an exited PID) recover automatically.
+    const old=new Date(Date.now()-15000)
+    fs.utimesSync(entries+'.lock',old,old)
+    await client.change('delete',{id:b.id})
+    assert.equal(fs.existsSync(entries+'.lock'),false)
     fs.appendFileSync(entries,JSON.stringify(a)+'\n')
     const before=fs.readFileSync(entries,'utf8')
     await assert.rejects(client.change('delete',{id:a.id}),/Repair malformed history/)
@@ -119,4 +129,16 @@ test('LogClient starts, reports validation errors, guards history and stops its 
     if(child&&child.exitCode===null)await new Promise(resolve=>child.once('exit',resolve))
   }
   assert.ok(!fs.existsSync(path.join(dir,'server.pid')))
+})
+test('klog preserves Windows paths in --summary and recovers dead-PID history locks',async t=>{
+  const {entries,run}=await fixture(t)
+  const deadPid=await new Promise((resolve,reject)=>{
+    const child=execFile(process.execPath,['-e','process.exit(0)'],err=>err?reject(err):resolve(child.pid))
+  })
+  fs.writeFileSync(entries+'.lock',String(deadPid))
+  await run('log/bin/klog.js',['--agent','codex','--title','Win path','--summary','Line 1\\nUpdated C:\\new\\notes.txt','--no-git'])
+  const rows=fs.readFileSync(entries,'utf8').trim().split('\n').map(s=>JSON.parse(s))
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].summary,'Line 1\nUpdated C:\\new\\notes.txt')
+  assert.equal(fs.existsSync(entries+'.lock'),false)
 })

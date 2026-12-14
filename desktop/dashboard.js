@@ -41,7 +41,7 @@ function orderedRepos(){
   }
   const rank=r=>{
     const open=!!workspaceFor(r.repoPath)
-    const pin=pinOrder(r)!==Infinity
+    const pin=pinOrder(r)!==Number.MAX_SAFE_INTEGER
     if(open&&pin)return 0
     if(open)return 1
     if(pin)return 2
@@ -123,7 +123,9 @@ async function refresh(){
   const previous=online
   try {
     const snapshot=await kin.list()
-    const signature=JSON.stringify([snapshot.entries,snapshot.repos,snapshot.settings,snapshot.scanStatus,snapshot.managed])
+    const signature=snapshot.etag
+      ? `${snapshot.etag}|${snapshot.managed}`
+      : JSON.stringify([snapshot.entries,snapshot.repos,snapshot.settings,snapshot.scanStatus,snapshot.managed])
     online=true
     updated=new Date()
     errorMessage=''
@@ -285,10 +287,9 @@ function activity(){
     ${picker?`<div class="scope"><span>${h(picker.repoPath||picker.name)} · ${h(picker.branch)}</span>${picker.repoPath?button('launch:'+data.repos.indexOf(picker),'Open workspace','desk'):''}</div>`:''}
     <div id="timeline"></div>`
 }
-function detail(e){
+function detail(e,index=data.entries.indexOf(e)){
   const md=DOMPurify.sanitize(marked.parse(String(e.summary||'')),{ALLOWED_TAGS:['p','b','strong','i','em','ul','ol','li','pre','code','br','blockquote','h2','h3','h4','del'],ALLOWED_ATTR:[]})
   const list=(name,items)=>Array.isArray(items)&&items.length?`<details><summary>${name} · ${items.length}</summary><pre>${items.map(h).join('\n')}</pre></details>`:''
-  const index=data.entries.indexOf(e)
   return `<div class="detail"><div class="muted">${[e.model,e.branch,e.repoPath,e.source,e.durationSec!=null?e.durationSec+'s':''].filter(Boolean).map(h).join(' · ')}</div>
     <div class="markdown">${md}</div>${list('Changed files',e.filesChanged)}${list('Commands',e.commands)}${list('Tags',e.tags)}
     ${e.note?`<p class="notice">${h(e.note)}</p>`:''}
@@ -297,18 +298,21 @@ function detail(e){
 function timeline(){
   const target=$('#timeline')
   if(!target)return
+  const idxMap=new Map(data.entries.map((e,i)=>[e,i]))
+  const q=query.toLowerCase()
   const rows=data.entries.filter(e=>(!selected||keyOf(e)===selected)&&(!agent||e.agent===agent)&&(!pinned||e.pinned)&&
-    (!dayOnly||day(e.timestamp)===today())&&(!query||[e.title,e.summary,e.repo,e.repoPath,e.branch,e.agent,e.model,e.note,e.tags,e.filesChanged,e.commands].join(' ').toLowerCase().includes(query.toLowerCase())))
+    (!dayOnly||day(e.timestamp)===today())&&(!q||[e.title,e.summary,e.repo,e.repoPath,e.branch,e.agent,e.model,e.note,e.tags,e.filesChanged,e.commands].join(' ').toLowerCase().includes(q)))
   let group=''
   $('#matches').textContent=rows.length+' entries'
   target.innerHTML=rows.map(e=>{
+    const index=idxMap.get(e)
     const date=day(e.timestamp)
     const header=date===group?'':`<small>${date===today()?'Today':h(date)}</small>`
     group=date
     const open=expanded||openIds.has(e.id)
-    return `${header}<article><button class="headingLine" aria-expanded="${open}" data-action="toggle:${data.entries.indexOf(e)}">
+    return `${header}<article><button class="headingLine" aria-expanded="${open}" data-action="toggle:${index}">
       <time title="${h(e.timestamp)}">${clock(e.timestamp)}</time>${badge(e.agent)}<b>${h(label(e.agent))}</b><span class="muted">${h(e.repo)}</span>
-      <strong>${e.pinned?icon('pin'):''} ${h(e.title)}</strong><span class="result ${e.status==='success'?'good':''}">${h(e.status)}</span>${icon('next')}</button>${open?detail(e):''}</article>`
+      <strong>${e.pinned?icon('pin'):''} ${h(e.title)}</strong><span class="result ${e.status==='success'?'good':''}">${h(e.status)}</span>${icon('next')}</button>${open?detail(e,index):''}</article>`
   }).join('')||emptyState()
 }
 function repositories(){

@@ -60,21 +60,36 @@ async function recentRollouts(root, cutoff, depth = 0, out = []) {
   return out
 }
 
+const rolloutCache = new Map()
+const claudeConfigCache = new Map()
+
+async function readRolloutTail(name, stat) {
+  const key = `${stat.mtimeMs}:${stat.size}`
+  const cached = rolloutCache.get(name)
+  if (cached && cached.key === key) return cached.text
+  const fd = await fs.open(name, 'r').catch(() => null)
+  if (!fd) return ''
+  try {
+    const buf = Buffer.alloc(Math.min(stat.size, 512 * 1024))
+    const { bytesRead } = await fd.read(buf, 0, buf.length, stat.size - buf.length)
+    const text = buf.toString('utf8', 0, bytesRead)
+    if (rolloutCache.size > 128) rolloutCache.clear()
+    rolloutCache.set(name, { key, text })
+    return text
+  } finally { await fd.close() }
+}
+
 async function usage(home, now = Date.now()) {
   const cutoff = now - 7 * 86400000
   const files = await recentRollouts(path.join(home, 'sessions'), cutoff)
   let fiveHour = null, weekly = null
   for (const { name, stat } of files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).slice(0, 30)) {
     if (fiveHour && weekly && stat.mtimeMs < Math.min(fiveHour.at, weekly.at)) break
-    const fd = await fs.open(name, 'r').catch(() => null)
-    if (!fd) continue
-    try {
-      const buf = Buffer.alloc(Math.min(stat.size, 512 * 1024))
-      const { bytesRead } = await fd.read(buf, 0, buf.length, stat.size - buf.length)
-      const result = latestLimit(buf.toString('utf8', 0, bytesRead), now)
-      if (result?.fiveHour && (!fiveHour || result.fiveHour.at > fiveHour.at)) fiveHour = result.fiveHour
-      if (result?.weekly && (!weekly || result.weekly.at > weekly.at)) weekly = result.weekly
-    } finally { await fd.close() }
+    if (!stat.size) continue
+    const text = await readRolloutTail(name, stat)
+    const result = latestLimit(text, now)
+    if (result?.fiveHour && (!fiveHour || result.fiveHour.at > fiveHour.at)) fiveHour = result.fiveHour
+    if (result?.weekly && (!weekly || result.weekly.at > weekly.at)) weekly = result.weekly
   }
   return fiveHour || weekly ? { fiveHour, weekly } : null
 }
@@ -187,18 +202,44 @@ function parseClaudeUsage(text, now = Date.now()) {
   }
 }
 
+async function readClaudeCachedRaw(configPath) {
+  if (!configPath) return null
+  const stat = await fs.stat(configPath).catch(() => null)
+  if (!stat) {
+    claudeConfigCache.delete(configPath)
+    return null
+  }
+  const key = `${stat.mtimeMs}:${stat.size}`
+  const cached = claudeConfigCache.get(configPath)
+  if (cached && cached.key === key) return cached.cachedUtil
+  const text = await fs.readFile(configPath, 'utf8').catch(() => '')
+  let cachedUtil = null
+  try {
+    const data = JSON.parse(text)
+    if (data?.cachedUsageUtilization?.utilization) {
+      cachedUtil = data.cachedUsageUtilization
+    }
+  } catch {}
+  if (claudeConfigCache.size > 16) claudeConfigCache.clear()
+  claudeConfigCache.set(configPath, { key, cachedUtil })
+  return cachedUtil
+}
+
+function parseClaudeCachedObj(cached, now = Date.now()) {
+  if (!cached) return null
+  const at = Number(cached?.fetchedAtMs)
+  const util = cached?.utilization
+  if (!util || !Number.isFinite(at) || at > now + 5000 || now - at > 7 * 86400000) return null
+  const fiveHour = parseClaudeWindow(util.five_hour, at, now)
+  const weekly = parseClaudeWindow(util.seven_day, at, now)
+  if (!fiveHour && !weekly) return null
+  return { provider: 'Claude', fiveHour, weekly }
+}
+
 function parseClaudeCachedUtilization(text, now = Date.now()) {
   if (!text) return null
   try {
-    const data = JSON.parse(text)
-    const cached = data?.cachedUsageUtilization
-    const at = Number(cached?.fetchedAtMs)
-    const util = cached?.utilization
-    if (!util || !Number.isFinite(at) || at > now + 5000 || now - at > 7 * 86400000) return null
-    const fiveHour = parseClaudeWindow(util.five_hour, at, now)
-    const weekly = parseClaudeWindow(util.seven_day, at, now)
-    if (!fiveHour && !weekly) return null
-    return { provider: 'Claude', fiveHour, weekly }
+    return parseClaudeCachedObj(JSON.parse(text)?.cachedUsageUtilization, now)
   } catch {
     return null
   }
@@ -216,12 +257,12 @@ async function claudeUsage(file, now = Date.now(), claudeConfigFile) {
   const configPath = claudeConfigFile !== undefined ? claudeConfigFile
     : file ? null
     : process.env.KIN_CLAUDE_CONFIG_FILE || path.join(os.homedir(), '.claude.json')
-  const [hookText, configText] = await Promise.all([
+  const [hookText, cachedUtil] = await Promise.all([
     fs.readFile(target, 'utf8').catch(() => ''),
-    configPath ? fs.readFile(configPath, 'utf8').catch(() => '') : Promise.resolve('')
+    readClaudeCachedRaw(configPath)
   ])
   const fromHook = parseClaudeUsage(hookText, now)
-  const fromCache = parseClaudeCachedUtilization(configText, now)
+  const fromCache = parseClaudeCachedObj(cachedUtil, now)
   const fiveHour = newestWindow(fromHook?.fiveHour, fromCache?.fiveHour)
   const weekly = newestWindow(fromHook?.weekly, fromCache?.weekly)
   return fiveHour || weekly ? { provider: 'Claude', fiveHour, weekly } : null

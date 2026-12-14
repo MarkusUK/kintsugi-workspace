@@ -115,7 +115,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${isTerm?'':button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -241,7 +241,7 @@ async function startQuickTerminal(shellName='PowerShell'){
   closeQuickMenu()
   const shell=quickShellNames.includes(shellName)?shellName:quickShellNames[0]||'PowerShell'
   const now=Date.now()
-  const w={id:++serial,kind:'terminal',shellName:shell,connected:false,providers:[shell],paneNames:['Terminal'],slots:[0],boxes:[],alive:[true],terms:[],fits:[],
+  const w={id:++serial,kind:'terminal',layout:'single',shellName:shell,connected:false,providers:[shell],paneNames:['Terminal'],slots:[0],boxes:[],alive:[true],terms:[],fits:[],
     limits:[],branches:[],observers:[],pending:[[]],active:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:[now],lastInputAt:[0],lastInputEnter:[false],busyUntil:[0],working:false,busyTimer:null,root:document.createElement('div')}
   starting=w
   let result
@@ -258,13 +258,49 @@ async function startQuickTerminal(shellName='PowerShell'){
   installTerminal(w,0,w.root.querySelector('#term0'))
   focusPane(0)
 }
+function workspacePaneMarkup(w,slot){
+  const multi=w.slots.length>1
+  const zoomed=w.zoom===slot
+  return `<article data-pane="${slot}"><div class="strip">
+    ${btn('sessions:'+slot,'','switcher','Switch session in pane '+(slot+1))}<span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
+    <button type="button" class="tool paneInbox" data-action="inbox:${slot}" hidden aria-haspopup="true" aria-expanded="false"></button>${multi?tool('zoom:'+slot,zoomed?'small':'expand',zoomed?'Restore split':'Maximise pane '+(slot+1))+tool('closePane:'+slot,'close','Close pane '+(slot+1)):''}</div></article>`
+}
+function rebuildWorkspaceGrid(w){
+  const layout=w.layout
+  w.paneNames=layouts[layout].panes
+  const grid=document.createElement('div')
+  grid.className=`grid ${layout}`
+  grid.innerHTML=w.slots.map((_,slot)=>workspacePaneMarkup(w,slot)).join('')+
+    (['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':'')+
+    (['stacked','trio','quad'].includes(layout)?'<div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div>':'')
+  const panes=grid.querySelectorAll('article')
+  w.slots.forEach((id,slot)=>{
+    if(w.zoom!==-1&&w.zoom!==slot)panes[slot].hidden=true
+    let box=w.boxes[id]
+    if(!box){
+      box=document.createElement('div')
+      box.className='terminal'
+      box.id='term'+id
+      w.boxes[id]=box
+    }
+    panes[slot].append(box)
+  })
+  const existing=w.root.querySelector('.grid')
+  if(existing)existing.replaceWith(grid)
+  else w.root.append(grid)
+  grid.querySelectorAll('.sizer').forEach(bar=>bindDivider(bar,w.cwd,layout))
+  if(w===team)work.classList.toggle('solo',w.zoom!==-1)
+  updateStrips(w)
+  renderPaneQuickSwitch(w)
+  w.slots.forEach(id=>{if(w.boxes[id]?.clientWidth)w.fits[id]?.fit()})
+}
 async function startTeam(values){
   if(starting)return
   const layout=values.layout
   const paneNames=layouts[layout].panes
   const providers=paneNames.map((_,i)=>values['pane'+i])
   const now=Date.now()
-  const w={id:++serial,kind:'workspace',connected:!!values.connected,resume:!!values.resume,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
+  const w={id:++serial,kind:'workspace',layout,twoPaneLayout:layout==='stacked'?'stacked':'columns',connected:!!values.connected,resume:!!values.resume,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
     limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:providers.map(()=>now),lastInputAt:providers.map(()=>0),lastInputEnter:providers.map(()=>false),busyUntil:providers.map(()=>0),working:false,busyTimer:null,root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
@@ -283,16 +319,10 @@ async function startTeam(values){
     if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
   }catch{toast('Could not save launch preferences.')}
   w.root.className='workspaceBody'
-  w.root.innerHTML=`${workspaceBar(w)}
-    <div class="grid ${layout}">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
-    ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
-    <button type="button" class="tool paneInbox" data-action="inbox:${i}" hidden aria-haspopup="true" aria-expanded="false"></button>${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
-    <div class="terminal" id="term${i}"></div></article>`).join('')}
-    ${['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':''}
-    ${['stacked','trio','quad'].includes(layout)?'<div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div>':''}</div>`
-  w.root.querySelectorAll('.sizer').forEach(bar=>bindDivider(bar,cwd,layout))
+  w.root.innerHTML=workspaceBar(w)
+  rebuildWorkspaceGrid(w)
   resume(w,!!values.fullscreen)
-  providers.forEach((_,i)=>installTerminal(w,i,w.root.querySelector('#term'+i)))
+  providers.forEach((_,i)=>installTerminal(w,i,w.boxes[i]))
   focusPane(w.active)
 }
 function installTerminal(workspace,i,box){
@@ -406,7 +436,7 @@ function installTerminal(workspace,i,box){
     workspace.observers[i]=observer
     fit.fit()
     kin.resize(workspace.id,i,term.cols,term.rows)
-    workspace.pending[i].forEach(chunk=>term.write(chunk))
+    workspace.pending[i].forEach(chunk=>term.write(chunk,()=>kin.ack(workspace.id,i,chunk.length)))
     workspace.pending[i]=[]
 }
 
@@ -505,6 +535,8 @@ function updateStrips(w){
       inboxBtn.setAttribute('aria-expanded',String(slot===inboxSlot&&w===team))
     }
   })
+  const addBtn=w.root.querySelector('.addPaneBtn')
+  if(addBtn)addBtn.hidden=w.kind==='terminal'||w.slots.length>=4
   if(w.zoom!==-1)renderPaneQuickSwitch(w)
   if(w===team&&inboxSlot!==-1&&inboxMenu.matches(':popover-open'))paintInboxMenu(w,inboxSlot)
 }
@@ -541,20 +573,22 @@ function formatInboxStamp(time){
   const d=day(time)
   return (d===today()?'Today':d)+' · '+clock(time)
 }
+const INBOX_PREVIEW_LIMIT=400
+const isAgentSession=(w,id)=>!/^(PowerShell|Command Prompt|PowerShell 7)$/i.test(w.providers[id]||'')
 function paintInboxMenu(w,slot){
   const id=w.slots[slot]
   const incoming=w.messages.filter(m=>m.to===id).slice().reverse()
   const awaiting=incoming.filter(m=>!m.agentRead).length
-  const live=!!w.alive[id]
+  const canPrompt=!!w.alive[id]&&isAgentSession(w,id)
   inboxMenu.innerHTML=`<div class="inboxHead"><strong>${icon('mail')}<span>Inbox · ${h(sessionName(w,id))}</span></strong>`+
     `<span class="inboxSummary">${awaiting?awaiting+' awaiting':'All read'}</span></div>`+
     `<div class="inboxList">${incoming.map(m=>{
       const status=m.agentRead?['Read','read']:m.prompted?['Prompted','prompted']:['Awaiting','awaiting']
       return `<article class="inboxItem ${status[1]}">
         <div class="inboxMeta"><b>#${m.id}</b> <span>${h(m.sender)}</span><time>${h(formatInboxStamp(m.time))}</time><em class="inboxState ${status[1]}">${status[0]}</em></div>
-        <pre class="inboxPreview">${h(m.body.slice(0,400))}${m.body.length>400?'…':''}</pre>
+        <pre class="inboxPreview">${h(m.body.slice(0,INBOX_PREVIEW_LIMIT))}${m.body.length>INBOX_PREVIEW_LIMIT?'…':''}</pre>
         <div class="inboxActions">
-          ${live?btn('promptMsg:'+slot+','+m.id,icon('send')+'Prompt agent to review','cta inboxWakeBtn'):''}
+          ${canPrompt?btn('promptMsg:'+slot+','+m.id,icon('send')+'Prompt agent to review','cta inboxWakeBtn'):''}
           ${btn('copyMsg:'+slot+','+m.id,'Copy','link')}
         </div>
       </article>`
@@ -586,11 +620,12 @@ function promptInboxMessage(slot,msgId){
   if(!w)return
   const id=w.slots[slot]
   const m=w.messages.find(item=>item.id===msgId&&item.to===id)
-  if(!m||!w.alive[id])return
+  if(!m||!w.alive[id]||!isAgentSession(w,id))return
   const stamp=formatInboxStamp(m.time)
+  const preview=m.body.slice(0,INBOX_PREVIEW_LIMIT).replace(/\s+/g,' ').trim()
   const prompt=hasTools(w,id)
     ?`Check your Kin inbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
-    :`Message #${m.id} from ${m.sender} (${stamp}): ${m.body.replace(/\s+/g,' ').trim().slice(0,500)}`
+    :`Message #${m.id} from ${m.sender} (${stamp}): ${preview}`
   m.prompted=true
   m.read=true
   closeInboxMenu()
@@ -733,6 +768,125 @@ function attachSession(slot,id,w=team){
   updateStrips(w)
   if(w===team)focusPane(slot)
 }
+async function openAddPane(){
+  const w=team
+  if(!w||w.kind==='terminal'||w.slots.length>=4)return
+  closeMenu()
+  closeInboxMenu()
+  closeQuickMenu()
+  const parked=w.providers.map((name,id)=>name&&!w.slots.includes(id)?{id,name}:null).filter(Boolean)
+  const twoChoice=w.slots.length===1?`<div class="layoutPicker twoPanePicker" role="radiogroup" aria-label="Split direction">
+    <label><input type="radio" name="split" value="columns" ${w.twoPaneLayout!=='stacked'?'checked':''}><span class="diagram columns" aria-hidden="true"><i></i><i></i></span>Side by side</label>
+    <label><input type="radio" name="split" value="stacked" ${w.twoPaneLayout==='stacked'?'checked':''}><span class="diagram stacked" aria-hidden="true"><i></i><i></i></span>Stacked</label>
+  </div>`:''
+  const parkedOptions=parked.length?`<optgroup label="Attach parked session">${parked.map(p=>option('parked:'+p.id,sessionName(w,p.id)+(w.alive[p.id]?'':' · exited'))).join('')}</optgroup>`:''
+  show('Add pane to workspace',`<form id="addPaneForm">
+    <div class="chosenProject">${icon('folder')}<div><strong>${h(projectName(w.cwd))}</strong><div class="choicePath">${h(w.cwd)}</div></div></div>
+    ${twoChoice}
+    <label>Session<select required name="target">${parkedOptions}<optgroup label="Start new session">${commandOptions()}</optgroup></select></label>
+    <label id="addPaneResumeWrap"><input name="resume" type="checkbox" ${w.resume?'checked':''}> Resume last session in this folder when available</label>
+    <div class="row"><button class="cta">Add pane</button>${btn('close','Cancel')}</div></form>`)
+  const form=$('#addPaneForm')
+  const toggleResume=()=>{
+    const isParked=form.elements.target.value.startsWith('parked:')
+    $('#addPaneResumeWrap').hidden=isParked
+  }
+  form.elements.target.onchange=toggleResume
+  toggleResume()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    event.stopPropagation()
+    const submit=form.querySelector('button.cta')
+    if(submit.disabled)return
+    submit.disabled=true
+    try{
+      const target=form.elements.target.value
+      const split=form.elements.split?.value
+      const resumeChecked=!!form.elements.resume?.checked
+      modal.close()
+      await addPane(w,target,split,resumeChecked)
+    }catch(error){report(error)}
+    finally{submit.disabled=false}
+  }
+}
+async function addPane(w,target,split,resumeChecked){
+  if(!w||teams.get(w.id)!==w||w.kind==='terminal'||w.slots.length>=4)return
+  const nextCount=w.slots.length+1
+  let nextLayout=w.layout
+  if(nextCount===2){
+    w.twoPaneLayout=split==='stacked'?'stacked':'columns'
+    nextLayout=w.twoPaneLayout
+  }else if(nextCount===3){
+    nextLayout='trio'
+  }else if(nextCount===4){
+    nextLayout='quad'
+  }
+  if(target.startsWith('parked:')){
+    const id=Number(target.slice(7))
+    if(!w.providers[id]||w.slots.includes(id))return
+    w.layout=nextLayout
+    w.zoom=-1
+    w.slots.push(id)
+    rebuildWorkspaceGrid(w)
+    if(w===team)focusPane(w.slots.length-1)
+    return
+  }
+  const command=target
+  const id=w.providers.length
+  const alreadyHas=w.providers.some((p,i)=>p===command&&w.alive[i])
+  const resumeMode=resumeChecked?(alreadyHas?'picker':'last'):false
+  w.pending[id]=[]
+  w.alive[id]=true
+  w.paneStartedAt[id]=Date.now()
+  w.lastInputAt[id]=0
+  w.lastInputEnter[id]=false
+  w.busyUntil[id]=0
+  try{
+    if(!await kin.newSession(w.id,id,command,'pane',resumeMode))return
+    w.providers[id]=command
+  }finally{
+    if(!w.providers[id])w.alive[id]=false
+  }
+  const box=document.createElement('div')
+  box.className='terminal'
+  box.id='term'+id
+  w.boxes[id]=box
+  w.layout=nextLayout
+  w.zoom=-1
+  w.slots.push(id)
+  rebuildWorkspaceGrid(w)
+  installTerminal(w,id,box)
+  refreshLimits(w)
+  refreshBranches(w)
+  renderWorkspaceTabs(w)
+  refreshWorkspaceIndicators()
+  if(w===team)focusPane(w.slots.length-1)
+}
+async function closePane(slot){
+  const w=team
+  if(!w||w.kind==='terminal'||w.slots.length<=1||slot<0||slot>=w.slots.length)return
+  closeMenu()
+  closeInboxMenu()
+  const id=w.slots[slot]
+  if(w.alive[id]&&!await kin.endSession(w.id,id))return
+  w.alive[id]=false
+  if(w.busyUntil)w.busyUntil[id]=0
+  syncWorkspaceActivity(w)
+  w.observers[id]?.disconnect()
+  w.terms[id]?.dispose()
+  w.boxes[id]?.remove()
+  for(const list of [w.providers,w.terms,w.observers,w.fits,w.boxes,w.limits,w.branches])delete list[id]
+  w.slots.splice(slot,1)
+  if(w.zoom===slot||w.slots.length===1)w.zoom=-1
+  else if(w.zoom>slot)w.zoom--
+  w.active=Math.min(w.active,w.slots.length-1)
+  const count=w.slots.length
+  w.layout=count===1?'single':count===2?(w.twoPaneLayout||'columns'):'trio'
+  rebuildWorkspaceGrid(w)
+  renderWorkspaceTabs(w)
+  refreshWorkspaceIndicators()
+  if(w===team)focusPane(w.active)
+}
 async function endSession(slot,id){
   const w=team
   if(w.slots.includes(id)||!await kin.endSession(w.id,id))return
@@ -802,7 +956,8 @@ function applyZoom(zoom,focusTarget){
   work.classList.toggle('solo',zoom!==-1)
   work.querySelectorAll('article').forEach((a,j)=>{
     a.hidden=zoom!==-1&&zoom!==j
-    a.querySelector('.strip button:last-child').outerHTML=tool('zoom:'+j,zoom===j?'small':'expand',zoom===j?'Restore split':'Maximise pane '+(j+1))
+    const zoomBtn=a.querySelector('.strip [data-action^="zoom:"]')
+    if(zoomBtn)zoomBtn.outerHTML=tool('zoom:'+j,zoom===j?'small':'expand',zoom===j?'Restore split':'Maximise pane '+(j+1))
   })
   renderPaneQuickSwitch(team)
   focusPane(focusTarget)
@@ -863,6 +1018,8 @@ async function terminalAction(type,arg,button){
       break
     }
     case 'addWorkspace':return chooseWorkspace(isFullscreen())
+    case 'addPane':return openAddPane()
+    case 'closePane':return closePane(Number(arg))
     case 'resume':return resume(teams.get(Number(arg)))
     case 'sessions':return sessionMenu(Number(arg))
     case 'inbox':return openInboxMenu(Number(arg))
@@ -996,8 +1153,9 @@ document.addEventListener('keydown',e=>{
 const receiving=id=>teams.get(id)||(starting?.id===id?starting:null)
 kin.output(({workspace,id,data})=>{
   const w=receiving(workspace)
-  if(w?.terms[id])w.terms[id].write(data)
-  else w?.pending[id]?.push(data)
+  if(w?.terms[id])w.terms[id].write(data,()=>kin.ack(workspace,id,data.length))
+  else if(w?.pending[id])w.pending[id].push(data)
+  else kin.ack(workspace,id,data.length)
   if(w&&isWorkOutput(w,id,data))markPaneWorking(w,id)
 })
 kin.exit(({workspace,id,exitCode})=>{

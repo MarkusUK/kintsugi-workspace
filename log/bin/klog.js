@@ -91,7 +91,13 @@ function detectGitContext(cwd) {
   if (statusOut) {
     changedFiles = statusOut
       .split(/\r?\n/)
-      .map((line) => line.slice(3).trim())
+      .map((line) => {
+        if (line.length < 4) return '';
+        let entry = line.slice(3).trim();
+        const arrow = entry.indexOf(' -> ');
+        if (arrow !== -1) entry = entry.slice(arrow + 4).trim();
+        return entry.replace(/^"|"$/g, '');
+      })
       .filter(Boolean)
       .slice(0, 20);
   }
@@ -125,7 +131,7 @@ async function main() {
   if (args.agent) payload.agent = args.agent;
   if (args.model) payload.model = args.model;
   if (args.title) payload.title = args.title;
-  if (args.summary) payload.summary = args.summary.replace(/\\n/g, '\n');
+  if (args.summary) payload.summary = args.summary.replace(/((?:[A-Za-z]:\\|\\\\)[^\s"'`]+)|\\n/g, (m, winPath) => winPath || '\n');
   if (args.stdin) {
     const stdinText = readStdin().trim();
     if (stdinText) payload.summary = stdinText;

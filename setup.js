@@ -44,6 +44,7 @@ function install() {
       }
     }
     console.log('Verified independent Log commands in', location)
+    return path.join(location, 'mcp-server.js')
   } finally {
     fs.rmSync(temp,{recursive:true,force:true,maxRetries:4})
   }
@@ -54,17 +55,20 @@ if (migrate) {
   install()
   console.log('History, agent instructions and running services are unchanged. Restart existing MCP clients.')
 } else {
+  let mcpScript = ''
   if (found) {
     console.log('Keeping existing klog at',found)
     const location = path.join(path.dirname(found),'node_modules','kintsugi-log')
+    if (fs.existsSync(path.join(location, 'mcp-server.js'))) mcpScript = path.join(location, 'mcp-server.js')
     if (fs.existsSync(location) && fs.lstatSync(location).isSymbolicLink()) {
       console.log('Linked to',fs.realpathSync(location))
       console.log('Use npm run setup -- --migrate before removing the linked checkout.')
     }
   } else {
     console.log('Install global klog, kintsugi-server and kintsugi-mcp from',dir)
-    if (apply) install()
+    if (apply) mcpScript = install()
   }
   if (!apply) console.log('Preview only. Run npm run setup -- --apply to install and append missing instructions.')
-  execFileSync(process.execPath,[path.join(dir,'configure-agents.js'),...(apply?[]:['--preview'])],{stdio:'inherit'})
+  const configArgs = [...(apply?[]:['--preview']), ...(mcpScript?['--mcp-script', mcpScript]:[])]
+  execFileSync(process.execPath,[path.join(dir,'configure-agents.js'),...configArgs],{stdio:'inherit'})
 }

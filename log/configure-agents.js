@@ -8,6 +8,14 @@ const os = require('os');
 const marker = '## Local Activity Dashboard (Kintsugi Log)';
 const ruleFile = path.join(__dirname, 'agent-configs', 'GLOBAL_INSTRUCTIONS.md');
 const ruleBlock = fs.readFileSync(ruleFile, 'utf8').trim();
+const preview = process.argv.includes('--preview');
+
+function backupFile(target) {
+  let backup = target + '.bak';
+  for (let i = 1; fs.existsSync(backup); i++) backup = target + '.bak.' + i;
+  fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL);
+  return backup;
+}
 
 const targets = [
   path.join(os.homedir(), '.claude', 'CLAUDE.md'),
@@ -16,7 +24,7 @@ const targets = [
 ];
 
 for (const target of targets) {
-  if (process.argv.includes('--preview')) {
+  if (preview) {
     const skip = fs.existsSync(target) && fs.readFileSync(target, 'utf8').includes(marker);
     console.log(skip ? '[KEEP]' : '[ADD LOG RULE]', target);
     continue;
@@ -30,9 +38,7 @@ for (const target of targets) {
       console.log(`[SKIP] Already configured: ${target}`);
       continue;
     }
-    let backup = target + '.bak';
-    for (let i=1; fs.existsSync(backup); i++) backup = target + '.bak.' + i;
-    fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL);
+    const backup = backupFile(target);
     fs.appendFileSync(target, `\n\n${ruleBlock}\n`, 'utf8');
     console.log(`[OK] Appended rule (backup at ${backup}): ${target}`);
   } else {
@@ -40,3 +46,47 @@ for (const target of targets) {
     console.log(`[OK] Created: ${target}`);
   }
 }
+
+// Configure Antigravity's global MCP config (~/.gemini/config/mcp_config.json)
+// so agy has log_agent_work and get_recent_work available in every session.
+const mcpArgIndex = process.argv.indexOf('--mcp-script');
+const mcpScript = (mcpArgIndex !== -1 && process.argv[mcpArgIndex + 1]
+  ? path.resolve(process.argv[mcpArgIndex + 1])
+  : path.join(__dirname, 'mcp-server.js')).replaceAll('\\', '/');
+const agyMcpConfig = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+
+function configureAgyMcp() {
+  const exists = fs.existsSync(agyMcpConfig);
+  const raw = exists ? fs.readFileSync(agyMcpConfig, 'utf8').trim() : '';
+  let config = {};
+  if (raw) {
+    try {
+      config = JSON.parse(raw);
+      if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        throw Error('Expected a JSON object');
+      }
+    } catch (error) {
+      console.warn(`[SKIP] Could not parse ${agyMcpConfig}: ${error.message}`);
+      return;
+    }
+  }
+  const servers = config.mcpServers && typeof config.mcpServers === 'object' && !Array.isArray(config.mcpServers)
+    ? config.mcpServers : {};
+  if (Object.hasOwn(servers, 'kintsugi-log')) {
+    console.log(preview ? `[KEEP] ${agyMcpConfig}` : `[SKIP] Already configured: ${agyMcpConfig}`);
+    return;
+  }
+  if (preview) {
+    console.log('[ADD MCP SERVER]', agyMcpConfig);
+    return;
+  }
+  fs.mkdirSync(path.dirname(agyMcpConfig), { recursive: true });
+  const backup = raw ? backupFile(agyMcpConfig) : null;
+  config.mcpServers = { ...servers, 'kintsugi-log': { command: 'node', args: [mcpScript] } };
+  fs.writeFileSync(agyMcpConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  console.log(backup
+    ? `[OK] Added kintsugi-log MCP server (backup at ${backup}): ${agyMcpConfig}`
+    : `[OK] Configured kintsugi-log MCP server: ${agyMcpConfig}`);
+}
+
+configureAgyMcp();

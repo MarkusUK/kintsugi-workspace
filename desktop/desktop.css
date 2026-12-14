@@ -214,6 +214,9 @@ dialog .row input{margin:7px 0}
 .workspaceTab.terminalTab{background:#142329;border-color:#284651;color:#93c5d6}
 .workspaceTab.terminalTab:hover{background:#1b313a;border-color:#447b8e;color:#dbf3fa}
 .workspaceTab.terminalTab.active{background:#1d3944;border-color:#539ab2;color:#8be1f8;box-shadow:inset 0 -2px #6fd3ee}
+.workspaceTabs.reordering,.workspaceTabs.reordering *{cursor:grabbing!important;user-select:none}
+.workspaceTab.dragging{opacity:.94;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 4px 12px #0008;transform:translateY(-1px)}
+.workspaceTab.terminalTab.dragging{border-color:#6fd3ee;box-shadow:0 0 0 1px #6fd3ee,0 4px 12px #0008}
 .workspaceTab.terminalTab.working{border-color:#5eb7d4}
 .workspaceTab.terminalTab .tabBusy i,.workspaceTab.terminalTab.working .tabDot.live{background:#6fd3ee}
 @keyframes tabPulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 0%,#f4c56a88)}50%{box-shadow:0 0 0 4px transparent}}

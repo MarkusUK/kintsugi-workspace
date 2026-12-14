@@ -591,6 +591,16 @@ async function smoke() {
       return add.left-last.right
     })
     assert.ok(tabGap>=0&&tabGap<24,'Add workspace button should sit right beside the last tab, got gap '+tabGap)
+    // Drag the last tab (Command Prompt) across to the first position and verify the order persists across switches.
+    const orderBefore=await p.locator('.workspaceTab').evaluateAll(els=>els.map(el=>el.dataset.workspaceId))
+    const firstBox=await p.locator('.workspaceTab').first().boundingBox()
+    const lastBox=await p.locator('.workspaceTab').last().boundingBox()
+    await p.mouse.move(lastBox.x+lastBox.width/2,lastBox.y+lastBox.height/2)
+    await p.mouse.down()
+    await p.mouse.move(firstBox.x+4,firstBox.y+firstBox.height/2,{steps:8})
+    await p.mouse.up()
+    const orderAfter=await p.locator('.workspaceTab').evaluateAll(els=>els.map(el=>el.dataset.workspaceId))
+    assert.deepEqual(orderAfter,[orderBefore.at(-1),...orderBefore.slice(0,-1)])
     // Close the inactive PowerShell tab directly from its tab close button without leaving Command Prompt.
     const activeBeforeClose=await p.locator('.workspaceTab.active').getAttribute('data-workspace-id')
     await p.locator('.workspaceTab.terminalTab:not(.active) .tabClose').click()

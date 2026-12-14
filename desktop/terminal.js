@@ -189,6 +189,18 @@ function isWorkOutput(w,id,chunk){
   if(sinceInput<180&&!w.lastInputEnter?.[id]&&visible.length<=8&&!/[\r\n]/.test(visible))return false
   return true
 }
+function reorderWorkspaceTab(sourceId,targetIndex){
+  const entries=[...teams.entries()]
+  const from=entries.findIndex(([id])=>id===sourceId)
+  if(from===-1)return false
+  const to=Math.max(0,Math.min(entries.length-1,targetIndex))
+  if(from===to)return false
+  const [moved]=entries.splice(from,1)
+  entries.splice(to,0,moved)
+  teams.clear()
+  for(const [id,value] of entries)teams.set(id,value)
+  return true
+}
 function renderWorkspaceTabs(activeW=team){
   if(!activeW)return
   const strip=activeW.root.querySelector('.workspaceTabs')
@@ -744,6 +756,78 @@ work.addEventListener('auxclick',e=>{
   if(e.button!==1)return
   const tab=e.target.closest('.workspaceTab')
   if(tab){e.preventDefault();terminalAction('stop',tab.dataset.workspaceId).catch(report)}
+})
+let tabDrag=null, suppressTabClick=false
+work.addEventListener('pointerdown',e=>{
+  if(e.button!==0||e.target.closest('.tabClose'))return
+  const tab=e.target.closest('.workspaceTab')
+  const strip=tab?.closest('.workspaceTabs')
+  if(!tab||!strip||teams.size<2)return
+  const id=Number(tab.dataset.workspaceId)
+  if(!teams.has(id))return
+  tabDrag={id,strip,startX:e.clientX,active:false,pointerId:e.pointerId}
+})
+window.addEventListener('pointermove',e=>{
+  if(!tabDrag||e.pointerId!==tabDrag.pointerId)return
+  if(!tabDrag.active){
+    if(Math.abs(e.clientX-tabDrag.startX)<6)return
+    tabDrag.active=true
+    tabDrag.strip.classList.add('reordering')
+    tabDrag.strip.querySelector(`.workspaceTab[data-workspace-id="${tabDrag.id}"]`)?.classList.add('dragging')
+  }
+  const tabs=[...tabDrag.strip.querySelectorAll('.workspaceTab')]
+  const draggedIdx=tabs.findIndex(el=>Number(el.dataset.workspaceId)===tabDrag.id)
+  if(draggedIdx===-1)return
+  let targetIdx=draggedIdx
+  for(let i=0;i<tabs.length;i++){
+    if(i===draggedIdx)continue
+    const rect=tabs[i].getBoundingClientRect()
+    const mid=rect.left+rect.width/2
+    if(i<draggedIdx&&e.clientX<mid){targetIdx=i;break}
+    if(i>draggedIdx&&e.clientX>mid){targetIdx=i}
+  }
+  if(targetIdx!==draggedIdx&&reorderWorkspaceTab(tabDrag.id,targetIdx)){
+    renderWorkspaceTabs(team)
+    const nextStrip=work.querySelector('.workspaceTabs')
+    if(nextStrip){
+      tabDrag.strip=nextStrip
+      nextStrip.classList.add('reordering')
+      nextStrip.querySelector(`.workspaceTab[data-workspace-id="${tabDrag.id}"]`)?.classList.add('dragging')
+    }
+  }
+})
+function finishTabDrag(e){
+  if(!tabDrag||(e&&e.pointerId!==tabDrag.pointerId))return
+  const wasActive=tabDrag.active
+  tabDrag.strip.classList.remove('reordering')
+  tabDrag.strip.querySelector('.workspaceTab.dragging')?.classList.remove('dragging')
+  tabDrag=null
+  if(wasActive){
+    suppressTabClick=true
+    setTimeout(()=>{suppressTabClick=false},0)
+  }
+}
+window.addEventListener('pointerup',finishTabDrag)
+window.addEventListener('pointercancel',finishTabDrag)
+work.addEventListener('click',e=>{
+  if(suppressTabClick&&e.target.closest('.workspaceTab')){
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    suppressTabClick=false
+  }
+},true)
+work.addEventListener('keydown',e=>{
+  if(!e.altKey||!['ArrowLeft','ArrowRight'].includes(e.key))return
+  const tab=e.target.closest('.workspaceTab')
+  if(!tab||teams.size<2)return
+  const id=Number(tab.dataset.workspaceId)
+  const index=[...teams.keys()].indexOf(id)
+  const next=index+(e.key==='ArrowRight'?1:-1)
+  if(reorderWorkspaceTab(id,next)){
+    e.preventDefault()
+    renderWorkspaceTabs(team)
+    work.querySelector(`.workspaceTab[data-workspace-id="${id}"] .tabSelect`)?.focus()
+  }
 })
 work.addEventListener('focusin',e=>{
   const pane=e.target.closest('article')

@@ -114,8 +114,27 @@ function workspaceBar(w){
         ${btn('quickTermMenu','▾','tool quickTermCaret','Choose terminal shell')}
       </div>
     </div>
+    <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
     <div class="row">${isTerm?'':button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
+}
+function renderPaneQuickSwitch(w=team){
+  if(!w)return
+  const box=w.root.querySelector('.paneQuickSwitch')
+  if(!box)return
+  const show=w.zoom!==-1&&w.slots.length>1
+  box.hidden=!show
+  if(!show){box.innerHTML='';return}
+  const now=Date.now()
+  box.innerHTML=w.slots.map((id,slot)=>{
+    const name=w.providers[id]||'Pane '+(slot+1)
+    const active=slot===w.zoom
+    const busy=w.alive[id]&&(w.busyUntil?.[id]||0)>now
+    const label=(slot+1)+' · '+name
+    const title='Switch maximised view to '+sessionName(w,id)+(busy?' · Working':'')
+    return `<button type="button" class="panePill${active?' active':''}${busy?' working':''}" data-action="zoomTo:${slot}" aria-pressed="${active}" title="${h(title)}">`+
+      `<span class="pillLabel">${h(label)}</span><i class="pillDot${w.alive[id]?' live':''}" aria-hidden="true"></i></button>`
+  }).join('')+tool('unzoom','small','Restore split view (Esc)')
 }
 function isWorkspaceWorking(w,now=Date.now()){
   return !!w&&w.alive.some((live,id)=>live&&(w.busyUntil?.[id]||0)>now)
@@ -146,6 +165,7 @@ function syncWorkspaceActivity(w){
   }
   if(changed){
     updateTabActivity(w)
+    if(w===team&&w.zoom!==-1)renderPaneQuickSwitch(w)
     refreshWorkspaceIndicators()
   }
 }
@@ -317,9 +337,25 @@ function installTerminal(workspace,i,box){
       }
       return !(e.altKey&&e.shiftKey&&e.code==='KeyI')
     })
-    function pasteText(text){
+    async function pasteText(text){
       if(!text)return
-      if(!/[\n\r]/.test(text)||confirm(`Paste multiple lines into session ${i+1}?\n\n${text.slice(0,1000)}`))term.paste(text)
+      if(!/[\n\r]/.test(text)){term.paste(text);return}
+      const lines=text.split(/\r\n|\r|\n/).length
+      const limit=1500
+      const truncated=text.length>limit
+      const accepted=await confirmDialog({
+        title:`Paste ${lines} lines into ${sessionName(workspace,i)}?`,
+        badge:`${lines} lines · ${text.length.toLocaleString()} chars`,
+        detail:'Review multiline text before sending it to the terminal.',
+        preview:text.slice(0,limit),
+        previewNote:truncated?`Showing first ${limit.toLocaleString()} of ${text.length.toLocaleString()} characters`:'',
+        accept:'Paste text',
+        tone:'cta',
+        icon:'terminal',
+        focusAccept:true
+      })
+      if(accepted&&workspace.alive[i])term.paste(text)
+      if(workspace===team)focusPane(workspace.slots.indexOf(i)!==-1?workspace.slots.indexOf(i):workspace.active)
     }
     box.addEventListener('paste',event=>{
       event.preventDefault()
@@ -339,20 +375,24 @@ function paintLimit(w,slot,pane){
   const id=w.slots[slot],meter=pane.querySelector('.limit')
   const limit=w.limits[id]
   const now=Date.now()
-  const five=limit?.fiveHour&&limit.fiveHour.reset>now?limit.fiveHour:null
-  const week=limit?.weekly&&limit.weekly.reset>now?limit.weekly:null
+  const valid=item=>item&&(item.reset==null||item.reset>now)
+  const five=valid(limit?.fiveHour)?limit.fiveHour:null
+  const week=valid(limit?.weekly)?limit.weekly:null
   meter.hidden=!w.alive[id]||(!five&&!week)
   if(meter.hidden)return
   const parts=[], items=[]
   if(five){
-    parts.push('5h: '+five.left+'% left · resets '+new Date(five.reset).toLocaleString()+' (read '+clock(five.at)+')')
+    parts.push('5h: '+five.left+'% left'+(five.reset?' · resets '+new Date(five.reset).toLocaleString():'')+' (read '+clock(five.at)+')')
     items.push('<span class="limitItem"><span>5h '+five.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+five.left+'"></meter></span>')
   }
   if(week){
-    parts.push('7d: '+week.left+'% left · resets '+new Date(week.reset).toLocaleString()+' (read '+clock(week.at)+')')
+    parts.push('7d: '+week.left+'% left'+(week.reset?' · resets '+new Date(week.reset).toLocaleString():'')+' (read '+clock(week.at)+')')
     items.push('<span class="limitItem"><span>7d '+week.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+week.left+'"></meter></span>')
   }
-  meter.title='Codex usage · '+parts.join(' · ')
+  const heading=limit.provider?(limit.group?limit.provider+' ('+limit.group+')':limit.provider):'Codex usage'
+  const extra=Array.isArray(limit.groups)&&limit.groups.length>1?
+    '\n'+limit.groups.map(g=>g.name+': 5h '+(g.fiveHour?.left??'–')+'% · 7d '+(g.weekly?.left??'–')+'%').join('\n'):''
+  meter.title=heading+' · '+parts.join(' · ')+extra
   meter.setAttribute('aria-label',meter.title)
   meter.innerHTML=items.join('')
 }
@@ -400,6 +440,7 @@ function updateStrips(w){
     }
     pane.querySelector('.state').textContent=w.alive[id]?'Running':'Exited'
   })
+  if(w.zoom!==-1)renderPaneQuickSwitch(w)
 }
 
 let menuSlot=-1, quickAnchor=null
@@ -579,6 +620,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   work.replaceChildren(w.root)
   work.className=w.zoom===-1?'':'solo'
   renderWorkspaceTabs(w)
+  renderPaneQuickSwitch(w)
   updateStrips(w)
   refreshBranches(w)
   refreshLimits(w)
@@ -595,15 +637,23 @@ function focusPane(i){
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===i))
   team.terms[team.slots[i]]?.focus()
 }
-function maximise(i){
-  if(team.slots.length===1)return
-  const zoom=team.zoom=team.zoom===i?-1:i
+function applyZoom(zoom,focusTarget){
+  team.zoom=zoom
   work.classList.toggle('solo',zoom!==-1)
   work.querySelectorAll('article').forEach((a,j)=>{
     a.hidden=zoom!==-1&&zoom!==j
     a.querySelector('.strip button:last-child').outerHTML=tool('zoom:'+j,zoom===j?'small':'expand',zoom===j?'Restore split':'Maximise pane '+(j+1))
   })
-  focusPane(i)
+  renderPaneQuickSwitch(team)
+  focusPane(focusTarget)
+}
+function maximise(i){
+  if(team.slots.length===1)return
+  applyZoom(team.zoom===i?-1:i,i)
+}
+function zoomTo(i){
+  if(team.slots.length===1||i<0||i>=team.slots.length)return
+  applyZoom(i,i)
 }
 function bindDivider(node,cwd,layout){
   const axis=node.dataset.dimension
@@ -658,6 +708,8 @@ async function terminalAction(type,arg,button){
     case 'attach':return attachSession(...arg.split(',').map(Number))
     case 'end':return endSession(...arg.split(',').map(Number))
     case 'zoom':return maximise(Number(arg))
+    case 'zoomTo':return zoomTo(Number(arg))
+    case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
     case 'fullscreen':return setFullscreen(!isFullscreen())
     case 'immersive':work.classList.toggle('immersive');focusPane(team.active);break
     case 'history':return journal(teamProject()?keyOf(teamProject()):'')
@@ -696,7 +748,7 @@ work.addEventListener('focusin',e=>{
   if(pane&&!e.target.closest('button')&&Number(pane.dataset.pane)!==team.active)focusPane(Number(pane.dataset.pane))
 })
 document.addEventListener('keydown',e=>{
-  if(work.hidden||modal.open||menuSlot!==-1||quickAnchor)return
+  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||quickAnchor)return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
   const {zoom}=team
   if(e.key==='Escape'&&(zoom!==-1||work.classList.contains('immersive'))){

@@ -61,6 +61,53 @@ function show(title,body){
   if(!modal.open) modal.showModal()
   modal.querySelector('input:not([type=hidden]),textarea,select')?.focus()
 }
+let confirmQueue=Promise.resolve()
+function confirmDialog({title,detail='',path='',badge='',preview='',previewNote='',accept='Confirm',cancel='Cancel',tone='cta',icon:symbol='alert',focusAccept=false}){
+  const run=()=>new Promise(resolve=>{
+    const box=$('#confirmDialog')
+    let settled=false
+    const done=accepted=>{
+      if(settled)return
+      settled=true
+      box.oncancel=null
+      box.onclick=null
+      if(box.open)box.close()
+      resolve(accepted)
+    }
+    const danger=tone==='danger'
+    box.className='kinConfirm'+(danger?' dangerTone':'')
+    box.innerHTML=`<div class="confirmHead">
+      <span class="confirmIcon${danger?' dangerIcon':''}">${icon(icons[symbol]?symbol:'alert')}</span>
+      <div class="confirmTitleWrap"><h2 id="confirm-title">${h(title)}</h2>${badge?`<span class="confirmBadge">${h(badge)}</span>`:''}</div>
+      <button type="button" class="tool confirmDismiss" data-confirm="cancel" title="Close" aria-label="Close">${icon('close')}</button>
+    </div>
+    ${path?`<div class="confirmPath">${h(path)}</div>`:''}
+    ${detail?`<p class="confirmDetail">${h(detail)}</p>`:''}
+    ${preview?`<div class="confirmPreviewWrap"><pre class="confirmPreview">${h(preview)}</pre>${previewNote?`<div class="confirmPreviewNote">${h(previewNote)}</div>`:''}</div>`:''}
+    <div class="actions confirmActions">
+      <button type="button" class="plain" data-confirm="cancel">${h(cancel)}</button>
+      <button type="button" class="${danger?'dangerBtn':'cta'}" data-confirm="accept">${h(accept)}</button>
+    </div>`
+    box.onclick=event=>{
+      const target=event.target.closest('[data-confirm]')
+      if(!target)return
+      event.stopPropagation()
+      done(target.dataset.confirm==='accept')
+    }
+    box.oncancel=event=>{event.preventDefault();done(false)}
+    if(!box.open)box.showModal()
+    box.querySelector(focusAccept?'[data-confirm="accept"]':'[data-confirm="cancel"]')?.focus()
+  })
+  const next=confirmQueue.then(run,run)
+  confirmQueue=next.catch(()=>{})
+  return next
+}
+kin.onConfirm(options=>{
+  confirmDialog(options).then(accepted=>{
+    kin.confirmResult(options.key,accepted)
+    if(!accepted&&page==='workspace'&&team)focusPane(team.active)
+  })
+})
 function report(error){
   const message=String(error.message||error).replace(/^Error invoking remote method '[^']+': Error: /,'')
   if(modal.open) $('#formError').textContent=message

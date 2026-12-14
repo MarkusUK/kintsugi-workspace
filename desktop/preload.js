@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('kin', {
   initial: call('initial'), list: call('log:list'), change: call('log:change'),
   onRequest: listen('workspace:request'),
   respond: (key,result,error) => ipcRenderer.send('workspace:response',key,result,error),
+  onConfirm: listen('confirm:open'),
+  confirmResult: (key,accepted) => ipcRenderer.send('confirm:result',key,accepted),
   arm: call('inbox:arm'), notify: call('inbox:notify'),
   usage: call('usage'), branches: call('branches'),
   directory: (workspace, id, dir) => ipcRenderer.send('pty:directory', workspace, id, dir),

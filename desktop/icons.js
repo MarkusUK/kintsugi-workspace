@@ -21,6 +21,7 @@ const icons = {
   menu:'M3 6h18M3 12h18M3 18h18', pin:'M8 3h8l-1 7 4 4v1H5v-1l4-4zM12 15v7',
   focus:'M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8',
   bell:'M3 17h18q-2-3-2-7a7 7 0 0 0-14 0q0 4-2 7m7 3q2 3 4 0',
+  alert:'M12 3 2 20h20zM12 9v5m0 3.5h.01',
   terminal:'M4 5l7 7-7 7m9 0h8', code:'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'
 }
 const icon = name => `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`

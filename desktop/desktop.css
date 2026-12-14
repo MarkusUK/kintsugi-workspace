@@ -9,7 +9,7 @@
 html:not(:has(dialog[open])) :is(.sidebarHead,.bar,main>.heading:first-child,main>.hero+.heading,main>.warning:first-child){
   app-region:drag;user-select:none
 }
-:is(.sidebarHead,.bar,main>.heading,main>.warning) :is(button,select,input,.workspaceTab){app-region:no-drag}
+:is(.sidebarHead,.bar,main>.heading,main>.warning) :is(button,select,input,.workspaceTab,.paneQuickSwitch){app-region:no-drag}
 html:not(:has(dialog[open])) main>.hero:first-child::before{
   content:"";position:absolute;inset:0 0 auto;height:var(--bar-height);app-region:drag;z-index:1
 }
@@ -143,6 +143,28 @@ dialog input[type=checkbox]{display:inline;width:auto;margin:0}
 dialog label input:not([type=checkbox]),dialog select{margin-bottom:0}
 dialog .pair{gap:0 15px}
 dialog .row input{margin:7px 0}
+#confirmDialog{width:min(520px,92vw);padding:24px;border:1px solid #635136;border-radius:14px;background:linear-gradient(180deg,#221f1a,#181715);box-shadow:0 20px 60px #000b}
+#confirmDialog.dangerTone{border-color:#74453a}
+#confirmDialog::backdrop{background:#070706b8;backdrop-filter:blur(6px)}
+.confirmHead{display:flex;align-items:flex-start;gap:13px;margin-bottom:14px}
+.confirmIcon{width:38px;height:38px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--chip);border:1px solid #6a5738;color:var(--accent)}
+.confirmIcon.dangerIcon{background:#341f1c;border-color:#74453a;color:#f1a68d}
+.confirmIcon .ico{width:19px;height:19px}
+.confirmTitleWrap{flex:1;min-width:0}
+.confirmTitleWrap h2{font-size:21px;line-height:1.25;margin:0;color:var(--text)}
+.confirmBadge{display:inline-block;margin-top:6px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--chip);border:1px solid #594930;color:var(--accent)}
+.dangerTone .confirmBadge{background:#311e1b;border-color:#6b4036;color:#f1a68d}
+.confirmDismiss{width:30px;height:30px;min-height:0;padding:6px;color:var(--muted);flex:none}
+.confirmPath{font:12px/1.5 Consolas,monospace;color:var(--accent);background:#121211;border:1px solid var(--line);border-radius:8px;padding:8px 11px;margin:0 0 12px;overflow-wrap:anywhere}
+.confirmDetail{color:var(--muted);font-size:14px;line-height:1.6;margin:0 0 14px}
+.confirmPreviewWrap{margin:0 0 16px;border:1px solid #483d2c;border-radius:9px;background:#10100f;overflow:hidden}
+#confirmDialog .confirmPreview{margin:0;padding:12px 14px;max-height:220px;overflow:auto;border:0;border-radius:0;background:transparent;color:#efe9dd;font:13px/1.55 "Cascadia Mono",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.confirmPreviewNote{padding:6px 14px;border-top:1px solid var(--line);background:#171614;color:var(--muted);font-size:11px}
+.confirmActions{margin:18px 0 0;gap:10px;justify-content:flex-end}
+.confirmActions .plain{border:1px solid var(--line);background:#201e1b;color:var(--text);padding:8px 15px}
+.confirmActions .plain:hover{border-color:var(--accent);background:var(--chip);color:var(--accent)}
+.dangerBtn{font-size:14px;font-weight:600;padding:9px 16px;color:#fff4f0;background:#9e4031;border:1px solid #c65d4b;white-space:nowrap}
+.dangerBtn:hover{background:#b44b3a;color:#fff;border-color:#e07b68}
 #formError{color:#ffb592}
 .actions{margin:14px 0}
 #shell.fullscreen{grid-template-columns:minmax(0,1fr)}
@@ -184,6 +206,20 @@ dialog .row input{margin:7px 0}
 @media(prefers-reduced-motion:reduce){.workspaceTab .tabBusy i,.workspaceTab.working .tabDot.live,.shortcut .liveWorkspace.working::after{animation:none}}
 .workspaceBody.terminalWorkspace .active .strip{background:linear-gradient(90deg,#1a333c,#192125);box-shadow:inset 0 1px #6fd3ee}
 .barQuick{display:flex;align-items:center;gap:4px;flex:none}
+.paneQuickSwitch{display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:440px;margin-left:6px;padding:2px 4px;border-radius:7px;background:#221e18;border:1px solid #594930;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.paneQuickSwitch::-webkit-scrollbar{display:none}
+.paneQuickSwitch .panePill{flex:0 1 auto;min-width:52px;max-width:130px;height:24px;min-height:0;padding:0 7px;gap:5px;border-radius:5px;font-size:11px;color:var(--muted);background:transparent}
+.paneQuickSwitch .panePill:hover{background:#312a1f;color:var(--text)}
+.paneQuickSwitch .panePill.active{background:var(--accent);color:var(--on);font-weight:600}
+.paneQuickSwitch .pillLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.paneQuickSwitch .pillDot{width:5px;height:5px;border-radius:50%;flex:none;background:#68635b}
+.paneQuickSwitch .pillDot.live{background:var(--green)}
+.paneQuickSwitch .panePill.active .pillDot.live{background:#1d5e37}
+.paneQuickSwitch .panePill.working .pillDot.live{background:#f4c56a;animation:tabPulse 1.5s ease-in-out infinite}
+.paneQuickSwitch .panePill.active.working .pillDot.live{background:var(--on)}
+.paneQuickSwitch .tool{width:24px;height:24px;min-height:0;padding:4px;color:var(--muted)}
+.paneQuickSwitch .tool .ico{width:13px;height:13px}
+.paneQuickSwitch .tool:hover{color:var(--accent)}
 .quickTermGroup,.quickTermSplit{display:inline-flex;align-items:center;border-radius:7px;overflow:hidden;border:1px solid #2b4c58;background:#142329}
 .quickTermGroup button,.quickTermSplit button{border-radius:0;color:#8be1f8}
 .quickTermGroup button:hover,.quickTermSplit button:hover{background:#1d3944;color:#dbf3fa}

@@ -1,6 +1,11 @@
 'use strict'
 const fs = require('node:fs/promises')
+const fsSync = require('node:fs')
 const path = require('node:path')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
+
+const execFileAsync = promisify(execFile)
 
 const WINDOWS = { fiveHour: 300, weekly: 10080 }
 
@@ -72,4 +77,73 @@ async function usage(home, now = Date.now()) {
   }
   return fiveHour || weekly ? { fiveHour, weekly } : null
 }
-module.exports={latestLimit,usage}
+function parseAgyBucket(bucket, now) {
+  if (!bucket || typeof bucket.remaining_fraction !== 'number' || !Number.isFinite(bucket.remaining_fraction)) return null
+  if (bucket.remaining_fraction < 0 || bucket.remaining_fraction > 1) return null
+  const left = Math.max(0, Math.min(100, Math.floor(bucket.remaining_fraction * 100)))
+  let reset = null
+  if (bucket.reset_time) {
+    const parsed = Date.parse(bucket.reset_time)
+    if (Number.isFinite(parsed) && parsed > now) reset = parsed
+  }
+  return { left, reset, at: now }
+}
+
+function parseAgyUsage(text, now = Date.now()) {
+  if (!text) return null
+  let parsed = null
+  for (const line of String(text).split(/\r?\n/).reverse()) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    try {
+      const obj = JSON.parse(trimmed)
+      if (obj?.command?.name === 'usage' && Array.isArray(obj.command.data?.groups)) {
+        parsed = obj
+        break
+      }
+    } catch {}
+  }
+  if (!parsed) return null
+  const groups = []
+  for (const group of parsed.command.data.groups) {
+    if (!Array.isArray(group?.buckets)) continue
+    const fiveHour = parseAgyBucket(group.buckets.find(b => b?.window === '5h'), now)
+    const weekly = parseAgyBucket(group.buckets.find(b => b?.window === 'weekly'), now)
+    if (!fiveHour && !weekly) continue
+    const minLeft = Math.min(fiveHour?.left ?? 100, weekly?.left ?? 100)
+    groups.push({ name: String(group.name || 'Antigravity'), fiveHour, weekly, minLeft })
+  }
+  if (!groups.length) return null
+  // Prefer the group actively consuming quota (lowest remaining), falling back to the first group.
+  const chosen = groups.reduce((best, g) => g.minLeft < best.minLeft ? g : best, groups[0])
+  return {
+    provider: 'Antigravity',
+    group: chosen.name,
+    fiveHour: chosen.fiveHour,
+    weekly: chosen.weekly,
+    groups: groups.map(({ name, fiveHour, weekly }) => ({ name, fiveHour, weekly }))
+  }
+}
+
+function findAgy(parent = process.env) {
+  const dirs = (parent.Path || parent.PATH || '').split(';').filter(p => path.isAbsolute(p))
+  if (parent.LOCALAPPDATA) dirs.push(path.join(parent.LOCALAPPDATA, 'agy', 'bin'))
+  for (const dir of dirs) {
+    const exe = path.join(dir, 'agy.exe')
+    if (fsSync.existsSync(exe)) return exe
+  }
+  return null
+}
+
+async function agyUsage(parent = process.env, exec = execFileAsync, now = Date.now()) {
+  const exe = findAgy(parent)
+  if (!exe) return null
+  const env = { ...parent }
+  for (const key of Object.keys(env)) {
+    if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$|KIN_SESSION$)/i.test(key)) delete env[key]
+  }
+  const { stdout } = await exec(exe, ['usage', '--json'], { timeout: 12000, windowsHide: true, env })
+  return parseAgyUsage(stdout, now)
+}
+
+module.exports={latestLimit,usage,parseAgyUsage,agyUsage}

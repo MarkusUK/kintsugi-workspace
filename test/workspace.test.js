@@ -5,7 +5,7 @@ const fs=require('node:fs')
 const os=require('node:os')
 const path=require('node:path')
 const {branch,groupProjects}=require('../desktop/branch')
-const {usage,latestLimit}=require('../desktop/usage')
+const {usage,latestLimit,parseAgyUsage,agyUsage}=require('../desktop/usage')
 const {shellOptions}=require('../desktop/providers')
 const {notify}=require('../desktop/queue')
 const {connectSession,call,tools}=require('../log/workspace')
@@ -66,6 +66,40 @@ test('five hour and weekly readings include fresh Codex percentages for the chos
   })
   assert.equal(latestLimit(record(101),now),null)
   assert.equal(latestLimit(record(30,300,reset5h),reset5h),null)
+})
+test('Antigravity usage parser extracts 5h and weekly limits across model groups',async t=>{
+  const now=Date.parse('2026-12-14T11:00:00Z')
+  const sample=JSON.stringify({
+    status:'SUCCESS',
+    command:{name:'usage',data:{groups:[
+      {name:'Gemini Models',buckets:[
+        {window:'weekly',remaining_fraction:0.755,reset_time:'2026-12-20T08:48:40Z'},
+        {window:'5h',remaining_fraction:0.767,reset_time:'2026-12-14T13:55:14Z'}
+      ]},
+      {name:'Claude and GPT models',buckets:[
+        {window:'weekly',remaining_fraction:1},
+        {window:'5h',remaining_fraction:1}
+      ]}
+    ]}}
+  })
+  const parsed=parseAgyUsage('noise line\n'+sample,now)
+  assert.equal(parsed.provider,'Antigravity')
+  assert.equal(parsed.group,'Gemini Models')
+  assert.equal(parsed.fiveHour.left,76)
+  assert.equal(parsed.weekly.left,75)
+  assert.equal(parsed.groups.length,2)
+  assert.equal(parsed.groups[1].fiveHour.left,100)
+  assert.equal(parsed.groups[1].fiveHour.reset,null)
+  const dir=fixture(t),bin=path.join(dir,'agy','bin')
+  fs.mkdirSync(bin,{recursive:true})
+  fs.writeFileSync(path.join(bin,'agy.exe'),'')
+  const fetched=await agyUsage({LOCALAPPDATA:dir,Path:''},async (exe,args)=>{
+    assert.equal(exe,path.join(bin,'agy.exe'))
+    assert.deepEqual(args,['usage','--json'])
+    return {stdout:sample}
+  },now)
+  assert.equal(fetched.fiveHour.left,76)
+  assert.equal(fetched.weekly.left,75)
 })
 test('Kin tools authenticate a particular session, reject spoofing and revoke on stop',async t=>{
   const received=[]

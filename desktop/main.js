@@ -46,10 +46,35 @@ function handle(name, callback) {
     return callback(...args)
   })
 }
-function confirm(message, detail, accept) {
+function confirmFallback(message, detail, accept) {
   return dialog.showMessageBoxSync(window, {
     type: 'question', message, detail, buttons: ['Cancel', accept], defaultId: 0, cancelId: 0
   }) === 1
+}
+const pendingConfirms = new Map()
+ipcMain.on('confirm:result', (event, key, accepted) => {
+  if (!trusted(event)) return
+  const resolve = pendingConfirms.get(key)
+  if (!resolve) return
+  pendingConfirms.delete(key)
+  resolve(accepted === true)
+})
+function cancelPendingConfirms() {
+  for (const [key, resolve] of pendingConfirms) {
+    pendingConfirms.delete(key)
+    resolve(false)
+  }
+}
+function askConfirm({ title, detail = '', path: location = '', badge = '', accept = 'Confirm', tone = 'cta', icon = 'alert' }) {
+  if (!ready || !window || window.isDestroyed() || window.webContents.isDestroyed()) {
+    const fallbackDetail = [location, badge, detail].filter(Boolean).join('\n\n')
+    return Promise.resolve(confirmFallback(title, fallbackDetail, accept))
+  }
+  return new Promise(resolve => {
+    const key = randomUUID()
+    pendingConfirms.set(key, resolve)
+    send('confirm:open', { key, title, detail, path: location, badge, accept, tone, icon })
+  })
 }
 
 const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
@@ -117,6 +142,7 @@ function spawnPane({workspace, cwd, terminals, connected}, id, command, resume =
       cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
     })
     term.connection = connection
+    term.provider = provider.command
     if (provider.command==='codex') {
       term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
     }
@@ -183,23 +209,49 @@ function backgroundSettings() {
 function stopAll() {
   for (const w of workspaces.values()) stopWorkspace(w)
 }
+let closePrompting = false, confirmedQuit = false
 function onClose(event) {
-  if (shuttingDown) return
+  if (shuttingDown || confirmedQuit) return
   if (!quitting && tray) {
     event.preventDefault()
-    if (running() && !confirm('Keep sessions running in the tray?',
-      running() + ' running sessions across all workspaces, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
-      'Keep running')) return
-    window.hide()
+    const count = running()
+    if (!count) { window.hide(); return }
+    if (closePrompting) return
+    closePrompting = true
+    askConfirm({
+      title: 'Keep sessions running in the tray?',
+      badge: count + ' running session' + (count === 1 ? '' : 's'),
+      detail: 'Running sessions across all workspaces, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
+      accept: 'Keep running', tone: 'cta', icon: 'desk'
+    }).then(ok => {
+      closePrompting = false
+      if (ok && window && !window.isDestroyed() && !quitting) window.hide()
+    })
     return
   }
-  if (running()) {
+  const count = running()
+  if (count) {
+    event.preventDefault()
     if (!window.isVisible()) restoreWindow()
-    if (!confirm('End running shells and exit?', running() + ' running terminal sessions across all workspaces will be stopped.', 'Stop and exit')) {
-      event.preventDefault()
-      quitting = false
-      return
-    }
+    if (closePrompting) return
+    closePrompting = true
+    askConfirm({
+      title: 'End running shells and exit?',
+      badge: count + ' running session' + (count === 1 ? '' : 's'),
+      detail: 'All running terminal sessions across every open workspace and terminal tab will be stopped.',
+      accept: 'Stop and exit', tone: 'danger', icon: 'alert'
+    }).then(ok => {
+      closePrompting = false
+      if (!ok) { quitting = false; return }
+      confirmedQuit = true
+      quitting = true
+      stopAll()
+      log.close()
+      disableTray()
+      if (window && !window.isDestroyed()) window.destroy()
+      app.quit()
+    })
+    return
   }
   quitting = true
   stopAll()
@@ -229,6 +281,7 @@ function openWindow() {
   window.on('session-end', () => { shuttingDown = true; stopAll(); log.close() })
   window.webContents.on('render-process-gone', () => {
     ready = false
+    cancelPendingConfirms()
     stopAll()
     if (quitting || shuttingDown) return
     if (recovering) return app.quit()
@@ -278,9 +331,11 @@ handle('project:github', async folder => {
   await require('electron').shell.openExternal('https://github.com/' + slug)
 })
 handle('issues:list', (repo, state, page) => github.publicIssues(repo,state,page,github.requestIssues))
-handle('issues:web', (repo, number) => {
+handle('issues:web', async (repo, number) => {
   const url = github.issueURL(repo,number)
-  if (confirm('Open GitHub in your browser?', url, 'Open GitHub')) return require('electron').shell.openExternal(url)
+  if (await askConfirm({ title:'Open GitHub in your browser?', path:url, accept:'Open GitHub', tone:'cta', icon:'arrow' })) {
+    return require('electron').shell.openExternal(url)
+  }
 })
 handle('log:change', (op, data) => log.change(op, data))
 ipcMain.on('pty:directory', (event, workspace, id, directory) => {
@@ -306,11 +361,26 @@ handle('inbox:notify', async (workspace,id) => {
     return 'Could not confirm Codex prompt. Check the inbox manually.'
   }
 })
+let agyLimitCache = { at: 0, value: null, inflight: null }
+function readAgyLimit() {
+  const now = Date.now()
+  if (now - agyLimitCache.at < 60000) return Promise.resolve(agyLimitCache.value)
+  if (!agyLimitCache.inflight) {
+    agyLimitCache.inflight = require('./usage').agyUsage().catch(() => null).then(value => {
+      agyLimitCache = { at: Date.now(), value, inflight: null }
+      return value
+    })
+  }
+  return agyLimitCache.inflight
+}
 handle('usage', async workspace => {
   const w = workspaces.get(workspace)
   if (!w) return []
   const accounts = new Map()
   return Promise.all([...w.terminals].map(async ([id,term]) => {
+    if (term.provider === 'agy') {
+      return {id, limit: await readAgyLimit()}
+    }
     const home = term.home
     if (!home) return {id}
     if (!accounts.has(home)) accounts.set(home,require('./usage').usage(home).catch(()=>null))
@@ -383,36 +453,55 @@ handle('terminal:start', (workspace, shellName = 'PowerShell', folder = '') => {
   workspaces.set(workspace, w)
   return {cwd, shell:shellName}
 })
-handle('session:new', (workspace, id, command) => {
+handle('session:new', async (workspace, id, command) => {
   const w = workspaces.get(workspace)
   if (!w || !Number.isSafeInteger(id) || id < w.paneCount || w.terminals.has(id) ||
       !commands.has(command)) throw Error('Invalid session')
   if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
-  if (!confirm('Start another session?', w.cwd + '\n\nWindows PowerShell · ' + command +
-      '\nThe previous session stays open. These processes share the checkout and your Windows permissions.', 'Start session')) return false
+  if (!await askConfirm({
+    title: 'Start another session?',
+    path: w.cwd,
+    badge: 'Windows PowerShell · ' + command,
+    detail: 'The previous session stays open while parked. These processes share the checkout and your Windows permissions.',
+    accept: 'Start session', tone: 'cta', icon: 'terminal'
+  })) return false
   spawnPane(w, id, command)
   return true
 })
-handle('session:stop', (workspace, id) => {
+handle('session:stop', async (workspace, id) => {
   const terminals = workspaces.get(workspace)?.terminals
   if (!terminals) throw Error('Unknown workspace')
   const term = terminals.get(id)
   if (!term) return true
-  if (!confirm('End session ' + (id + 1) + '?', 'This will stop its shell and any running process.', 'Stop session')) return false
+  if (!await askConfirm({
+    title: 'End session ' + (id + 1) + '?',
+    detail: 'This will stop its shell and any running process.',
+    accept: 'Stop session', tone: 'danger', icon: 'alert'
+  })) return false
   term.kill()
   disconnect(term)
   terminals.delete(id)
   return true
 })
-handle('stop', workspace => {
+handle('stop', async workspace => {
   const w = workspaces.get(workspace)
   if (!w) throw Error('Unknown workspace')
-  const heading = w.kind === 'terminal' ? 'Close this terminal?' : 'Stop this workspace?'
-  const detail = w.kind === 'terminal' ?
-    w.shellName + ' · ' + w.cwd + '\n\nThis closes the running shell. Other tabs stay open.' :
-    w.cwd + '\n\nThis stops its visible and parked shells and clears its messages. Other workspaces stay open.'
-  const accept = w.kind === 'terminal' ? 'Close terminal' : 'Stop terminals'
-  if (w.terminals.size && !confirm(heading, detail, accept)) return false
+  const count = w.terminals.size
+  if (count) {
+    const isTerm = w.kind === 'terminal'
+    const ok = await askConfirm({
+      title: isTerm ? 'Close this terminal?' : 'Stop this workspace?',
+      path: w.cwd,
+      badge: isTerm ? w.shellName : count + ' running terminal' + (count === 1 ? '' : 's'),
+      detail: isTerm ?
+        'This closes the running shell. Other open tabs stay untouched.' :
+        'This stops its visible and parked shells and clears its workspace messages. Other workspaces stay open.',
+      accept: isTerm ? 'Close terminal' : 'Stop terminals',
+      tone: 'danger',
+      icon: isTerm ? 'terminal' : 'alert'
+    })
+    if (!ok) return false
+  }
   stopWorkspace(w)
   return true
 })

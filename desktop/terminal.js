@@ -298,10 +298,18 @@ async function startTeam(values){
 function installTerminal(workspace,i,box){
     workspace.boxes[i]=box
     const colors=getComputedStyle(document.documentElement)
+    let hoveredLink='', interceptLinkUp=false
     const term=new Terminal({
       fontFamily:'"Cascadia Mono", "Symbols Nerd Font Mono", "MesloLGS NF", "CaskaydiaCove Nerd Font Mono", "JetBrainsMono Nerd Font Mono", Consolas, monospace',fontSize:14,lineHeight:1.12,scrollback:10000,
       cursorBlink:true,
-      linkHandler:{activate(_event,uri){kin.openLink(uri).catch(report)}},
+      linkHandler:{
+        hover(_event,uri){hoveredLink=uri},
+        leave(){hoveredLink=''},
+        activate(event,uri){
+          if(event&&typeof event.button==='number'&&!event.ctrlKey&&!event.metaKey&&term.modes.mouseTrackingMode!=='none')return
+          kin.openLink(uri).catch(report)
+        }
+      },
       theme:{background:'#000000',black:'#000000',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799',
         scrollbarSliderBackground:colors.getPropertyValue('--scroll-rest').trim(),
         scrollbarSliderHoverBackground:colors.getPropertyValue('--scroll-hover').trim(),
@@ -372,6 +380,22 @@ function installTerminal(workspace,i,box){
       if(accepted&&workspace.alive[i])term.paste(text)
       if(workspace===team)focusPane(workspace.slots.indexOf(i)!==-1?workspace.slots.indexOf(i):workspace.active)
     }
+    box.addEventListener('mousedown',event=>{
+      if(event.button===0&&(event.ctrlKey||event.metaKey)&&!event.altKey&&hoveredLink){
+        const uri=hoveredLink
+        interceptLinkUp=true
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        kin.openLink(uri).catch(report)
+      }
+    },true)
+    box.addEventListener('mouseup',event=>{
+      if(!interceptLinkUp)return
+      interceptLinkUp=false
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    },true)
+    box.addEventListener('mouseleave',()=>{hoveredLink=''})
     box.addEventListener('paste',event=>{
       event.preventDefault()
       event.stopImmediatePropagation()

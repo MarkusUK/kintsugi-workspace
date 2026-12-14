@@ -106,13 +106,13 @@ function attachPtyHandlers(workspace, terminals, id, term, cwd) {
     send('pty:exit', { workspace, id, exitCode })
   })
 }
-function spawnPane({workspace, cwd, terminals, connected}, id, command) {
+function spawnPane({workspace, cwd, terminals, connected}, id, command, resume = false) {
   const provider = commands.get(command)
   let term
   const connection = connected && ['codex','claude'].includes(provider.command) ?
     connectSession((name,args) => relay(workspace,id,term,name,args)) : null
   try {
-    const {args,env} = shellOptions(provider, process.env, connection?.key)
+    const {args,env} = shellOptions(provider, process.env, connection?.key, resume)
     term = require('node-pty').spawn(shell, args, {
       cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
     })
@@ -346,7 +346,7 @@ handle('powershell', async folder => {
     "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory (Get-Location).Path -WindowStyle Normal -ErrorAction Stop"],
     {cwd, env, windowsHide:true})
 })
-handle('start', (workspace, folder, team, connected = false) => {
+handle('start', (workspace, folder, team, connected = false, resume = false) => {
   if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
   if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
       !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
@@ -354,8 +354,13 @@ handle('start', (workspace, folder, team, connected = false) => {
   const existing = [...workspaces.values()].find(w => w.kind !== 'terminal' && w.cwd.toLowerCase() === cwd.toLowerCase())
   if (existing) return {existing:existing.workspace}
   const w = {workspace, cwd, kind:'workspace', connected:connected === true, paneCount:team.length, terminals:new Map()}
+  const seen = new Set()
   try {
-    team.forEach((command, id) => spawnPane(w, id, command))
+    team.forEach((command, id) => {
+      const mode = resume === true ? (seen.has(command) ? 'picker' : 'last') : false
+      seen.add(command)
+      spawnPane(w, id, command, mode)
+    })
   } catch (error) {
     stopWorkspace(w)
     throw error

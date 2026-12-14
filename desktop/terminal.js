@@ -84,6 +84,7 @@ async function launch(path='',fullscreen=false){
     </div>
     ${layouts.quad.panes.map((_,i)=>`<label class="paneChoice"><span></span><select required name="pane${i}">${commandOptions(choices[i])}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember layout, commands and environments for this folder</label>
+    <label><input name="resume" type="checkbox" ${saved.resume?'checked':''}> Resume last session in this folder when available</label>
     <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex and Claude to shared Memory and session inboxes via MCP</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
     <p class="muted">Choose a Codex home per pane to use different accounts. Shell default uses your PowerShell environment. Only open trusted folders.</p>
@@ -128,7 +129,8 @@ function updateTabActivity(w){
   const count=w.alive.filter(Boolean).length
   const isTerm=w.kind==='terminal'
   const label=tab.querySelector('.tabLabel')?.textContent||''
-  tab.title=(isTerm?label+' · '+w.cwd:w.cwd)+(w.working?' · Working':'')+(count?' · '+count+' running':' · exited')
+  const trigger=tab.querySelector('.tabSelect')||tab
+  trigger.title=(isTerm?label+' · '+w.cwd:w.cwd)+(w.working?' · Working':'')+(count?' · '+count+' running':' · exited')
 }
 function syncWorkspaceActivity(w){
   if(!w)return
@@ -191,10 +193,13 @@ function renderWorkspaceTabs(activeW=team){
     }
     const cls='workspaceTab'+(isTerm?' terminalTab':'')+(current?' active':'')+(working?' working':'')
     const tip=(isTerm?label+' · '+t.cwd:t.cwd)+(working?' · Working':'')+(count?' · '+count+' running':' · exited')
-    return `<button type="button" role="tab" aria-selected="${current}" class="${cls}" data-action="resume:${t.id}" data-workspace-id="${t.id}" title="${h(tip)}">`+
+    const closeTitle=isTerm?'Close '+label:'Stop '+label
+    return `<div class="${cls}" data-workspace-id="${t.id}">`+
+      `<button type="button" role="tab" aria-selected="${current}" class="tabSelect" data-action="resume:${t.id}" title="${h(tip)}">`+
       `${icon(isTerm?'terminal':'desk')}<span class="tabLabel">${h(label)}</span>`+
       `<span class="tabBusy"${working?'':' hidden'} aria-label="Working"><i></i><i></i><i></i></span>`+
-      `<i class="tabDot${count?' live':''}" aria-hidden="true"></i></button>`
+      `<i class="tabDot${count?' live':''}" aria-hidden="true"></i></button>`+
+      `<button type="button" class="tabClose" data-action="stop:${t.id}" title="${h(closeTitle)}" aria-label="${h(closeTitle)}">${icon('close')}</button></div>`
   }).join('')
   strip.querySelector('.workspaceTab.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
 }
@@ -226,12 +231,12 @@ async function startTeam(values){
   const paneNames=layouts[layout].panes
   const providers=paneNames.map((_,i)=>values['pane'+i])
   const now=Date.now()
-  const w={id:++serial,kind:'workspace',connected:!!values.connected,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
+  const w={id:++serial,kind:'workspace',connected:!!values.connected,resume:!!values.resume,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
     limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:providers.map(()=>now),lastInputAt:providers.map(()=>0),lastInputEnter:providers.map(()=>false),busyUntil:providers.map(()=>0),working:false,busyTimer:null,root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
-  try {result=await kin.start(w.id,values.cwd,providers,w.connected)}
+  try {result=await kin.start(w.id,values.cwd,providers,w.connected,w.resume)}
   finally {starting=null}
   if(result.existing)return resume(teams.get(result.existing),!!values.fullscreen)
   const {cwd}=result
@@ -240,7 +245,7 @@ async function startTeam(values){
   try{
     localStorage.setItem('lastFolder',cwd)
     const key='providers:'+keyOf({repoPath:cwd})
-    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected}))
+    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected,resume:w.resume}))
     else localStorage.removeItem(key)
     if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
   }catch{toast('Could not save launch preferences.')}
@@ -658,13 +663,18 @@ async function terminalAction(type,arg,button){
     case 'history':return journal(teamProject()?keyOf(teamProject()):'')
     case 'home':return navigate('dashboard')
     case 'stop':{
-      const w=team
-      if(!await kin.stop(w.id))return
+      const w=arg?teams.get(Number(arg)):team
+      if(!w||!await kin.stop(w.id))return
       clearTimeout(w.busyTimer)
       w.observers.forEach(o=>o.disconnect())
       w.terms.forEach(t=>t.dispose())
       teams.delete(w.id)
-      if(w!==team)return
+      if(w!==team){
+        if(team)renderWorkspaceTabs(team)
+        refreshWorkspaceIndicators()
+        if(page==='dashboard'||page==='project'||page==='repositories')render()
+        return
+      }
       team=teams.values().next().value
       if(team)return resume()
       work.replaceChildren()
@@ -675,6 +685,11 @@ async function terminalAction(type,arg,button){
 }
 work.addEventListener('dblclick',e=>{
   if(e.target.closest('.strip')&&!e.target.closest('button'))maximise(Number(e.target.closest('article').dataset.pane))
+})
+work.addEventListener('auxclick',e=>{
+  if(e.button!==1)return
+  const tab=e.target.closest('.workspaceTab')
+  if(tab){e.preventDefault();terminalAction('stop',tab.dataset.workspaceId).catch(report)}
 })
 work.addEventListener('focusin',e=>{
   const pane=e.target.closest('article')

@@ -68,3 +68,23 @@ test('quick shells expose PowerShell, Command Prompt and optional PowerShell 7 w
   const withPwsh=quickShells(parent)
   assert.deepEqual([...withPwsh.keys()],['PowerShell','Command Prompt','PowerShell 7'])
 })
+
+test('resume mode passes provider resume flags with fast-fail fallback and picker mode',{skip:process.platform!=='win32'},t=>{
+  const home=fixture(t)
+  const codexLast=shellOptions({command:'codex',codexHome:home},process.env,null,'last')
+  assert.match(codexLast.args.at(-1),/codex resume --last/)
+  assert.match(codexLast.args.at(-1),/\$LASTEXITCODE -ne 0/)
+  const codexPicker=shellOptions({command:'codex'},process.env,null,'picker')
+  assert.match(codexPicker.args.at(-1),/codex resume(?:\s|$)/)
+  assert.doesNotMatch(codexPicker.args.at(-1),/--last/)
+  const claudeLast=shellOptions({command:'claude'},process.env,null,'last')
+  assert.match(claudeLast.args.at(-1),/claude --continue/)
+  const claudePicker=shellOptions({command:'claude'},process.env,null,'picker')
+  assert.match(claudePicker.args.at(-1),/claude --resume/)
+  const agyLast=shellOptions({command:'agy'},process.env,null,'last')
+  assert.match(agyLast.args.at(-1),/--continue/)
+  // Verify fast-fail fallback actually runs fresh command when resume exits non-zero.
+  const script="function codex { if ($args[0] -eq 'resume') { $global:LASTEXITCODE = 1; return }; Write-Output ('FRESH:' + ($args -join ',')) }; "+codexLast.args.at(-1)
+  const out=execFileSync('powershell.exe',['-NoProfile','-Command',script],{env:codexLast.env,encoding:'utf8'})
+  assert.equal(out.trim(),'FRESH:')
+})

@@ -286,17 +286,20 @@ async function smoke() {
         const sidebar=document.querySelector('aside')
         const foot=sidebar.querySelector('.sidebarFoot').getBoundingClientRect()
         const conn=sidebar.querySelector('#connection')
+        const ver=sidebar.querySelector('.versionLabel').getBoundingClientRect()
         const navBtns=[...sidebar.querySelectorAll('nav button')]
         return {
           fits:sidebar.scrollHeight<=sidebar.clientHeight&&sidebar.scrollWidth<=sidebar.clientWidth&&
             Math.abs(foot.bottom-innerHeight)<1&&navBtns.every(b=>b.getBoundingClientRect().bottom<=foot.top),
           connAtBottom:conn.getBoundingClientRect().top>=foot.top-1&&conn.tagName!=='BUTTON'&&!conn.querySelector('svg'),
+          sameRow:Math.abs(conn.getBoundingClientRect().top-ver.top)<6&&conn.getBoundingClientRect().right<=ver.left,
           rows:sidebar.querySelectorAll('.shortcut').length,
           pages:navBtns.length
         }
       })
       assert.ok(state.fits,JSON.stringify({height,...state}))
       assert.ok(state.connAtBottom,'Log connected indicator should sit at bottom without refresh icon')
+      assert.ok(state.sameRow,'Log connected and Kintsugi build should sit on the same row')
       assert.equal(state.rows,10)
       assert.equal(state.pages,7)
       await p.locator('.moreProjects').waitFor()
@@ -537,12 +540,23 @@ async function smoke() {
     await click('quickTerminal:Command Prompt')
     await p.waitForFunction(()=>teams.size===4)
     assert.equal(await p.locator('.workspaceTab.terminalTab').count(),2)
-    await click('stop')
+    // Verify the + add workspace button sits right beside the last workspace tab (left-aligned with tabs).
+    const tabGap=await p.evaluate(()=>{
+      const tabs=[...document.querySelectorAll('.workspaceTab')]
+      const last=tabs.at(-1).getBoundingClientRect()
+      const add=document.querySelector('.bar [data-action=addWorkspace]').getBoundingClientRect()
+      return add.left-last.right
+    })
+    assert.ok(tabGap>=0&&tabGap<24,'Add workspace button should sit right beside the last tab, got gap '+tabGap)
+    // Close the inactive PowerShell tab directly from its tab close button without leaving Command Prompt.
+    const activeBeforeClose=await p.locator('.workspaceTab.active').getAttribute('data-workspace-id')
+    await p.locator('.workspaceTab.terminalTab:not(.active) .tabClose').click()
     await p.waitForFunction(()=>teams.size===3)
-    await p.locator('.workspaceTab.terminalTab').first().click()
-    await click('stop')
+    assert.equal(await p.locator('.workspaceTab.active').getAttribute('data-workspace-id'),activeBeforeClose)
+    // Close the active Command Prompt tab directly via its tab close button.
+    await p.locator('.workspaceTab.active .tabClose').click()
     await p.waitForFunction(()=>teams.size===2)
-    await p.locator(`.workspaceTab[data-workspace-id="${secondId}"]`).click()
+    await p.locator(`.workspaceTab[data-workspace-id="${secondId}"] .tabSelect`).click()
     await click('stop')
     await p.waitForFunction(()=>teams.size===1)
     assert.equal(await liveProjects.count(),1)
@@ -605,6 +619,7 @@ async function smoke() {
       await p.locator('#launch label:has(input[value="'+layout+'"])').click()
       assert.equal(await p.locator('.paneChoice:visible').count(),count)
       await p.check('#launch [name=remember]')
+      if(layout==='single')await p.check('#launch [name=resume]')
       await shot('launch-'+layout)
       await p.click('#launch button.cta')
       await p.locator('.grid.'+layout+' .xterm').first().waitFor()
@@ -649,6 +664,7 @@ async function smoke() {
       await p.locator('main .hero').waitFor()
       await click('launch:0')
       assert.equal(await p.locator('#launch [name=layout]:checked').inputValue(),layout)
+      if(layout==='single')assert.equal(await p.locator('#launch [name=resume]').isChecked(),true)
       await click('close')
     }
     console.log('PASS standalone shell destination and remembered single, side by side, stacked and four-pane layouts')

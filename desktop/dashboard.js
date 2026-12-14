@@ -127,7 +127,7 @@ function updateConnection(){
   const node=$('#connection')
   if(!node)return
   node.classList.toggle('offline',!online)
-  node.innerHTML=`<i></i><span>${online?'Log connected':'Log offline'}</span>`
+  node.innerHTML=`<i></i> ${online?'Log connected':'Log offline'}`
   node.title=online?`${logStatus()}${updated?' · '+clock(updated):''}`:errorMessage||'Log offline'
 }
 
@@ -180,9 +180,9 @@ function sidebar(){
     <div class="projects"><small>Projects</small>
     ${tool('addProject','plus','Add local project')}</div>
     <div class="shortcuts"></div>
-    <div class="sidebarFoot">
+    <div class="sidebarFoot versionStrip">
       <div id="connection" class="status" role="status"></div>
-      <div class="versionStrip">Kintsugi <span>v${h(appVersion)}</span></div>
+      <div class="versionLabel"><b class="brandName">Kintsugi</b> <span>v${h(appVersion)}</span></div>
     </div>`
   updateConnection()
   renderShortcuts()

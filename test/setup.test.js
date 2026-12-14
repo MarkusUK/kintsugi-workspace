@@ -27,7 +27,7 @@ test('agent setup is opt-in, preserves other instructions and backups, and can b
   for(let i=0;i<2;i++)node('log/configure-agents.js')
   assert.equal(fs.readFileSync(rules+'.bak','utf8'),'Prior')
   assert.equal(fs.readFileSync(rules+'.bak.1','utf8'),'Keep me')
-  for(const file of [rules,path.join(dir,'.claude/CLAUDE.md'),path.join(dir,'.gemini/GEMINI.md')]){
+  for(const file of [rules,path.join(dir,'.claude/CLAUDE.md'),path.join(dir,'.gemini/GEMINI.md'),path.join(dir,'.gemini/config/GEMINI.md')]){
     assert.equal(fs.readFileSync(file,'utf8').split('## Local Activity Dashboard').length,2)
   }
   const mcp=JSON.parse(fs.readFileSync(agyMcp,'utf8'))

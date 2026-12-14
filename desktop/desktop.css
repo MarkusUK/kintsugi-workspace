@@ -165,6 +165,21 @@ dialog .row input{margin:7px 0}
 .confirmActions .plain:hover{border-color:var(--accent);background:var(--chip);color:var(--accent)}
 .dangerBtn{font-size:14px;font-weight:600;padding:9px 16px;color:#fff4f0;background:#9e4031;border:1px solid #c65d4b;white-space:nowrap}
 .dangerBtn:hover{background:#b44b3a;color:#fff;border-color:#e07b68}
+#toast:not(:empty){
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:40;
+  display:flex;align-items:center;gap:10px;max-width:min(540px,90vw);
+  padding:10px 16px;border-radius:10px;font-size:13px;line-height:1.4;
+  background:linear-gradient(180deg,#25221c,#191815);color:var(--text);
+  border:1px solid #6b5736;box-shadow:0 14px 38px #000b,inset 0 1px #e7bf7828;
+  backdrop-filter:blur(8px);pointer-events:none;
+  animation:toastIn .18s ease-out
+}
+#toast:not(:empty)::before{
+  content:"";width:7px;height:7px;border-radius:50%;flex:none;
+  background:var(--accent);box-shadow:0 0 0 3px #e7bf7824
+}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+@media(prefers-reduced-motion:reduce){#toast:not(:empty){animation:none}}
 #formError{color:#ffb592}
 .actions{margin:14px 0}
 #shell.fullscreen{grid-template-columns:minmax(0,1fr)}

@@ -20,6 +20,7 @@ function backupFile(target) {
 const targets = [
   path.join(os.homedir(), '.claude', 'CLAUDE.md'),
   path.join(os.homedir(), '.gemini', 'GEMINI.md'),
+  path.join(os.homedir(), '.gemini', 'config', 'GEMINI.md'),
   path.join(os.homedir(), '.codex', 'AGENTS.md')
 ];
 

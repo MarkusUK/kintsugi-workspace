@@ -160,7 +160,8 @@ dialog .row input{margin:7px 0}
 .confirmPreviewWrap{margin:0 0 16px;border:1px solid #483d2c;border-radius:9px;background:#10100f;overflow:hidden}
 #confirmDialog .confirmPreview{margin:0;padding:12px 14px;max-height:220px;overflow:auto;border:0;border-radius:0;background:transparent;color:#efe9dd;font:13px/1.55 "Cascadia Mono",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .confirmPreviewNote{padding:6px 14px;border-top:1px solid var(--line);background:#171614;color:var(--muted);font-size:11px}
-.confirmActions{margin:18px 0 0;gap:10px;justify-content:flex-end}
+.confirmActions{margin:18px 0 0;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.confirmActions.hasSecondary .confirmCancel{margin-right:auto}
 .confirmActions .plain{border:1px solid var(--line);background:#201e1b;color:var(--text);padding:8px 15px}
 .confirmActions .plain:hover{border-color:var(--accent);background:var(--chip);color:var(--accent)}
 .dangerBtn{font-size:14px;font-weight:600;padding:9px 16px;color:#fff4f0;background:#9e4031;border:1px solid #c65d4b;white-space:nowrap}

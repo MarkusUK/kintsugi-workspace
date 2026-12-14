@@ -46,34 +46,41 @@ function handle(name, callback) {
     return callback(...args)
   })
 }
-function confirmFallback(message, detail, accept) {
-  return dialog.showMessageBoxSync(window, {
-    type: 'question', message, detail, buttons: ['Cancel', accept], defaultId: 0, cancelId: 0
-  }) === 1
+function confirmFallback(message, detail, accept, secondary = '') {
+  const buttons = secondary ? ['Cancel', secondary, accept] : ['Cancel', accept]
+  const index = dialog.showMessageBoxSync(window, {
+    type: 'question', message, detail, buttons, defaultId: 0, cancelId: 0
+  })
+  if (secondary) return index === 2 ? 'accept' : index === 1 ? 'secondary' : 'cancel'
+  return index === 1
 }
 const pendingConfirms = new Map()
-ipcMain.on('confirm:result', (event, key, accepted) => {
+ipcMain.on('confirm:result', (event, key, result) => {
   if (!trusted(event)) return
-  const resolve = pendingConfirms.get(key)
-  if (!resolve) return
+  const entry = pendingConfirms.get(key)
+  if (!entry) return
   pendingConfirms.delete(key)
-  resolve(accepted === true)
+  if (entry.hasSecondary) {
+    entry.resolve(result === 'accept' || result === 'secondary' ? result : 'cancel')
+  } else {
+    entry.resolve(result === true)
+  }
 })
 function cancelPendingConfirms() {
-  for (const [key, resolve] of pendingConfirms) {
+  for (const [key, entry] of pendingConfirms) {
     pendingConfirms.delete(key)
-    resolve(false)
+    entry.resolve(entry.hasSecondary ? 'cancel' : false)
   }
 }
-function askConfirm({ title, detail = '', path: location = '', badge = '', accept = 'Confirm', tone = 'cta', icon = 'alert' }) {
+function askConfirm({ title, detail = '', path: location = '', badge = '', accept = 'Confirm', secondary = '', secondaryTone = 'danger', tone = 'cta', icon = 'alert' }) {
   if (!ready || !window || window.isDestroyed() || window.webContents.isDestroyed()) {
     const fallbackDetail = [location, badge, detail].filter(Boolean).join('\n\n')
-    return Promise.resolve(confirmFallback(title, fallbackDetail, accept))
+    return Promise.resolve(confirmFallback(title, fallbackDetail, accept, secondary))
   }
   return new Promise(resolve => {
     const key = randomUUID()
-    pendingConfirms.set(key, resolve)
-    send('confirm:open', { key, title, detail, path: location, badge, accept, tone, icon })
+    pendingConfirms.set(key, { resolve, hasSecondary: !!secondary })
+    send('confirm:open', { key, title, detail, path: location, badge, accept, secondary, secondaryTone, tone, icon })
   })
 }
 
@@ -275,13 +282,18 @@ function onClose(event) {
     if (closePrompting) return
     closePrompting = true
     askConfirm({
-      title: 'Keep sessions running in the tray?',
+      title: 'Close Kintsugi Workspace?',
       badge: count + ' running session' + (count === 1 ? '' : 's'),
-      detail: 'Running sessions across all workspaces, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
-      accept: 'Keep running', tone: 'cta', icon: 'desk'
-    }).then(ok => {
+      detail: 'Keep sessions running in the tray so they can finish in the background, or stop all running terminals and quit Kintsugi.',
+      accept: 'Keep running in tray',
+      secondary: 'Stop and quit',
+      secondaryTone: 'danger',
+      tone: 'cta',
+      icon: 'desk'
+    }).then(choice => {
       closePrompting = false
-      if (ok && window && !window.isDestroyed() && !quitting) window.hide()
+      if (choice === 'secondary') { finishQuit(); return }
+      if (choice === 'accept' && window && !window.isDestroyed() && !quitting) window.hide()
     })
     return
   }

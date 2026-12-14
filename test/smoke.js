@@ -437,6 +437,7 @@ async function smoke() {
     await closeWindow()
     await p.locator('#confirmDialog[open]').waitFor()
     assert.match(await p.locator('#confirmDialog .confirmBadge').textContent(),/3 running sessions/)
+    assert.equal(await p.locator('#confirmDialog .confirmActions [data-confirm="secondary"]').textContent(),'Stop and quit')
     await cancelConfirm()
     assert.equal(await visible(),true)
     await closeWindow()

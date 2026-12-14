@@ -62,19 +62,21 @@ function show(title,body){
   modal.querySelector('input:not([type=hidden]),textarea,select')?.focus()
 }
 let confirmQueue=Promise.resolve()
-function confirmDialog({title,detail='',path='',badge='',preview='',previewNote='',accept='Confirm',cancel='Cancel',tone='cta',icon:symbol='alert',focusAccept=false}){
+function confirmDialog({title,detail='',path='',badge='',preview='',previewNote='',accept='Confirm',secondary='',secondaryTone='danger',cancel='Cancel',tone='cta',icon:symbol='alert',focusAccept=false}){
   const run=()=>new Promise(resolve=>{
     const box=$('#confirmDialog')
+    const hasSecondary=!!secondary
     let settled=false
-    const done=accepted=>{
+    const done=choice=>{
       if(settled)return
       settled=true
       box.oncancel=null
       box.onclick=null
       if(box.open)box.close()
-      resolve(accepted)
+      resolve(hasSecondary?choice:choice==='accept')
     }
     const danger=tone==='danger'
+    const secClass=secondaryTone==='danger'?'dangerBtn':'plain'
     box.className='kinConfirm'+(danger?' dangerTone':'')
     box.innerHTML=`<div class="confirmHead">
       <span class="confirmIcon${danger?' dangerIcon':''}">${icon(icons[symbol]?symbol:'alert')}</span>
@@ -84,17 +86,18 @@ function confirmDialog({title,detail='',path='',badge='',preview='',previewNote=
     ${path?`<div class="confirmPath">${h(path)}</div>`:''}
     ${detail?`<p class="confirmDetail">${h(detail)}</p>`:''}
     ${preview?`<div class="confirmPreviewWrap"><pre class="confirmPreview">${h(preview)}</pre>${previewNote?`<div class="confirmPreviewNote">${h(previewNote)}</div>`:''}</div>`:''}
-    <div class="actions confirmActions">
-      <button type="button" class="plain" data-confirm="cancel">${h(cancel)}</button>
+    <div class="actions confirmActions${hasSecondary?' hasSecondary':''}">
+      <button type="button" class="plain confirmCancel" data-confirm="cancel">${h(cancel)}</button>
+      ${hasSecondary?`<button type="button" class="${secClass}" data-confirm="secondary">${h(secondary)}</button>`:''}
       <button type="button" class="${danger?'dangerBtn':'cta'}" data-confirm="accept">${h(accept)}</button>
     </div>`
     box.onclick=event=>{
       const target=event.target.closest('[data-confirm]')
       if(!target)return
       event.stopPropagation()
-      done(target.dataset.confirm==='accept')
+      done(target.dataset.confirm)
     }
-    box.oncancel=event=>{event.preventDefault();done(false)}
+    box.oncancel=event=>{event.preventDefault();done('cancel')}
     if(!box.open)box.showModal()
     box.querySelector(focusAccept?'[data-confirm="accept"]':'[data-confirm="cancel"]')?.focus()
   })
@@ -103,9 +106,9 @@ function confirmDialog({title,detail='',path='',badge='',preview='',previewNote=
   return next
 }
 kin.onConfirm(options=>{
-  confirmDialog(options).then(accepted=>{
-    kin.confirmResult(options.key,accepted)
-    if(!accepted&&page==='workspace'&&team)focusPane(team.active)
+  confirmDialog(options).then(result=>{
+    kin.confirmResult(options.key,result)
+    if((result===false||result==='cancel')&&page==='workspace'&&team)focusPane(team.active)
   })
 })
 function report(error){

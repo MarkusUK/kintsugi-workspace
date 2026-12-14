@@ -115,8 +115,17 @@ class LogClient {
   close() {
     this.closed = true
     this.stream?.destroy()
-    if (this.child?.connected) this.child.disconnect()
-    else this.child?.kill()
+    const child = this.child
+    if (!child) return Promise.resolve()
+    const done = new Promise(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve()
+      const timer = setTimeout(resolve, 1500)
+      timer.unref?.()
+      child.once('exit', () => { clearTimeout(timer); resolve() })
+    })
+    if (child.connected) child.disconnect()
+    else child.kill()
+    return done
   }
 }
 module.exports = { LogClient }

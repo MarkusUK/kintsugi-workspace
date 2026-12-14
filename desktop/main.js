@@ -169,12 +169,13 @@ function stopWorkspace({workspace, terminals}) {
 }
 function restoreWindow() {
   if (!window || window.isDestroyed()) return
+  if (window.isMinimized()) window.restore()
+  window.show()
   if (firstShow) {
     firstShow = false
     window.maximize()
   }
-  if (window.isMinimized()) window.restore()
-  window.show()
+  window.moveTop()
   window.focus()
 }
 
@@ -209,7 +210,18 @@ function backgroundSettings() {
 function stopAll() {
   for (const w of workspaces.values()) stopWorkspace(w)
 }
-let closePrompting = false, confirmedQuit = false
+let closePrompting = false, confirmedQuit = false, exiting = false
+function finishQuit() {
+  if (exiting) return
+  exiting = true
+  confirmedQuit = true
+  quitting = true
+  cancelPendingConfirms()
+  stopAll()
+  disableTray()
+  if (window && !window.isDestroyed()) window.destroy()
+  Promise.resolve(log.close()).finally(() => app.exit(0))
+}
 function onClose(event) {
   if (shuttingDown || confirmedQuit) return
   if (!quitting && tray) {
@@ -243,20 +255,12 @@ function onClose(event) {
     }).then(ok => {
       closePrompting = false
       if (!ok) { quitting = false; return }
-      confirmedQuit = true
-      quitting = true
-      stopAll()
-      log.close()
-      disableTray()
-      if (window && !window.isDestroyed()) window.destroy()
-      app.quit()
+      finishQuit()
     })
     return
   }
-  quitting = true
-  stopAll()
-  log.close()
-  disableTray()
+  event.preventDefault()
+  finishQuit()
 }
 
 function openWindow() {
@@ -294,7 +298,12 @@ function openWindow() {
   window.on('enter-full-screen', () => send('fullscreen:changed', true))
   window.on('leave-full-screen', () => send('fullscreen:changed', false))
   window.on('show', () => send('log:changed'))
-  if (!hidden) window.once('ready-to-show', restoreWindow)
+  if (!hidden) {
+    window.once('ready-to-show', restoreWindow)
+    window.webContents.once('did-finish-load', () => {
+      if (window && !window.isDestroyed() && !window.isVisible() && !quitting) restoreWindow()
+    })
+  }
   window.loadFile(page)
 }
 
@@ -537,17 +546,22 @@ ipcMain.on('pty:resize', (event, workspace, id, cols, rows) => {
     try { workspaces.get(workspace)?.terminals.get(id)?.resize(cols, rows) } catch {}
   }
 })
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!app.requestSingleInstanceLock()) app.exit(0)
 else {
   app.on('second-instance', (_event, argv, cwd) => {
+    if (quitting || exiting) return
     const launch = launchOptions(argv, cwd)
     if (argv.includes('kin-login') && !launch) return
-    if (!window) { if (launch) initial = launch; return }
+    if (!window || window.isDestroyed()) {
+      if (launch) initial = launch
+      if (app.isReady()) openWindow()
+      return
+    }
     restoreWindow()
     if (launch && ready) send('open', launch)
     else if (launch) initial = launch
   })
   app.on('before-quit', () => { quitting = true })
   app.whenReady().then(openWindow)
-  app.on('window-all-closed', () => app.quit())
+  app.on('window-all-closed', () => finishQuit())
 }

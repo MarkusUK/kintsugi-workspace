@@ -287,7 +287,9 @@ function installTerminal(workspace,i,box){
     const colors=getComputedStyle(document.documentElement)
     const term=new Terminal({
       fontFamily:'"Cascadia Mono", "Symbols Nerd Font Mono", "MesloLGS NF", "CaskaydiaCove Nerd Font Mono", "JetBrainsMono Nerd Font Mono", Consolas, monospace',fontSize:14,lineHeight:1.12,scrollback:10000,
-      cursorBlink:true,theme:{background:'#000000',black:'#000000',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799',
+      cursorBlink:true,
+      linkHandler:{activate(_event,uri){kin.openLink(uri).catch(report)}},
+      theme:{background:'#000000',black:'#000000',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799',
         scrollbarSliderBackground:colors.getPropertyValue('--scroll-rest').trim(),
         scrollbarSliderHoverBackground:colors.getPropertyValue('--scroll-hover').trim(),
         scrollbarSliderActiveBackground:colors.getPropertyValue('--scroll-active').trim()}

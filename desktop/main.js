@@ -337,6 +337,26 @@ handle('issues:web', async (repo, number) => {
     return require('electron').shell.openExternal(url)
   }
 })
+handle('link:open', async rawUrl => {
+  if (typeof rawUrl !== 'string' || rawUrl.length > 4096) throw Error('Invalid URL.')
+  let parsed
+  try { parsed = new URL(rawUrl) } catch { throw Error('Invalid URL.') }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw Error('Only http and https links can be opened.')
+  }
+  const href = parsed.href
+  if (await askConfirm({
+    title: 'Open link in your browser?',
+    badge: parsed.host,
+    path: href,
+    detail: 'Links printed in terminal output can come from untrusted sources. Verify the destination before opening.',
+    accept: 'Open link',
+    tone: 'cta',
+    icon: 'arrow'
+  })) {
+    await require('electron').shell.openExternal(href)
+  }
+})
 handle('log:change', (op, data) => log.change(op, data))
 ipcMain.on('pty:directory', (event, workspace, id, directory) => {
   if (!trusted(event) || !local(directory)) return

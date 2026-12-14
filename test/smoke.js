@@ -393,7 +393,19 @@ async function smoke() {
     await p.keyboard.press('Enter')
     await p.waitForFunction(()=>['MULTI1','MULTI2'].every(x=>document.querySelector('#term0 .xterm-rows').textContent.includes(x)))
     await app.evaluate(({clipboard})=>{clipboard.readText=globalThis.originalRead})
-    console.log('PASS Ctrl+V pastes a URL and shows Kin-themed confirmation for multiline paste')
+    // Verify terminal link activation uses the Kin-themed confirmation dialog and opens verified https URLs.
+    await app.evaluate(({shell})=>{
+      globalThis.testTerminalUrl=null
+      shell.openExternal=async url=>{globalThis.testTerminalUrl=url}
+    })
+    await p.evaluate(()=>{team.terms[0].options.linkHandler.activate({},'https://example.org/docs')})
+    await p.locator('#confirmDialog[open]').waitFor()
+    assert.match(await p.locator('#confirmDialog #confirm-title').textContent(),/Open link in your browser/)
+    assert.equal(await p.locator('#confirmDialog .confirmBadge').textContent(),'example.org')
+    await acceptConfirm()
+    await p.locator('#confirmDialog').waitFor({state:'hidden'})
+    assert.equal(await app.evaluate(()=>globalThis.testTerminalUrl),'https://example.org/docs')
+    console.log('PASS Ctrl+V pastes a URL, multiline paste and terminal links use Kin-themed confirmations')
     await shot('typing')
     await onRight(0)
     await click('zoom:0')

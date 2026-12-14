@@ -3,6 +3,7 @@ const call = channel => (...args) => ipcRenderer.invoke(channel, ...args)
 const listen = channel => fn => { ipcRenderer.on(channel, (_event, data) => fn(data)) }
 contextBridge.exposeInMainWorld('kin', {
   origin: call('issues:origin'), issues: call('issues:list'), issueWeb: call('issues:web'),
+  openLink: call('link:open'),
   projectGithub: call('project:github'),
   background: call('background:change'), quit: call('app:quit'),
   initial: call('initial'), list: call('log:list'), change: call('log:change'),

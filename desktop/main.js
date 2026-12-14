@@ -134,7 +134,7 @@ function attachPtyHandlers(workspace, terminals, id, term, cwd) {
 function spawnPane({workspace, cwd, terminals, connected}, id, command, resume = false) {
   const provider = commands.get(command)
   let term
-  const connection = connected && ['codex','claude'].includes(provider.command) ?
+  const connection = connected && ['codex','claude','agy'].includes(provider.command) ?
     connectSession((name,args) => relay(workspace,id,term,name,args)) : null
   try {
     const {args,env} = shellOptions(provider, process.env, connection?.key, resume)
@@ -143,6 +143,7 @@ function spawnPane({workspace, cwd, terminals, connected}, id, command, resume =
     })
     term.connection = connection
     term.provider = provider.command
+    if (provider.command === 'claude') ensureClaudeUsageWatch()
     if (provider.command==='codex') {
       term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
     }
@@ -207,6 +208,35 @@ function backgroundSettings() {
   return {...background.state(), runInTray:!!tray, trayError}
 }
 
+let usageWatcher = null, usageNotifyTimer = null
+function claudeUsagePath() {
+  return process.env.KIN_CLAUDE_USAGE_FILE ||
+    path.join(process.env.KINTSUGI_DATA_DIR || path.join(require('node:os').homedir(), '.kintsugi-log'), 'claude-usage.json')
+}
+function ensureClaudeUsageWatch() {
+  if (usageWatcher) return
+  try {
+    const file = claudeUsagePath()
+    const dir = path.dirname(file)
+    const base = path.basename(file).toLowerCase()
+    fs.mkdirSync(dir, { recursive: true })
+    usageWatcher = fs.watch(dir, (_event, name) => {
+      if (name && String(name).toLowerCase() !== base) return
+      clearTimeout(usageNotifyTimer)
+      usageNotifyTimer = setTimeout(() => {
+        usageNotifyTimer = null
+        send('usage:changed')
+      }, 150)
+    })
+    usageWatcher.on('error', () => stopClaudeUsageWatch())
+  } catch {}
+}
+function stopClaudeUsageWatch() {
+  clearTimeout(usageNotifyTimer)
+  usageNotifyTimer = null
+  try { usageWatcher?.close() } catch {}
+  usageWatcher = null
+}
 function stopAll() {
   for (const w of workspaces.values()) stopWorkspace(w)
 }
@@ -217,6 +247,7 @@ function finishQuit() {
   confirmedQuit = true
   quitting = true
   cancelPendingConfirms()
+  stopClaudeUsageWatch()
   stopAll()
   disableTray()
   if (window && !window.isDestroyed()) window.destroy()
@@ -282,7 +313,7 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.on('query-session-end', () => { shuttingDown = true })
-  window.on('session-end', () => { shuttingDown = true; stopAll(); log.close() })
+  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); stopAll(); log.close() })
   window.webContents.on('render-process-gone', () => {
     ready = false
     cancelPendingConfirms()

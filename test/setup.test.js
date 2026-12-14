@@ -38,5 +38,8 @@ test('agent setup is opt-in, preserves other instructions and backups, and can b
   assert.deepEqual(mcp.mcpServers.existing,{command:'echo'})
   assert.equal(mcp.mcpServers['kintsugi-log'].command,'node')
   assert.match(mcp.mcpServers['kintsugi-log'].args[0],/mcp-server\.js$/)
+  assert.equal(mcp.mcpServers.kin.command,'node')
+  assert.match(mcp.mcpServers.kin.args[0],/mcp-server\.js$/)
+  assert.equal(mcp.mcpServers.kin.args[1],'--workspace-optional')
   assert.ok(fs.existsSync(agyMcp+'.bak'))
 })

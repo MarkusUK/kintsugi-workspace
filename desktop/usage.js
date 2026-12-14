@@ -141,22 +141,35 @@ async function agyUsage(parent = process.env, exec = execFileAsync, now = Date.n
   if (!exe) return null
   const env = { ...parent }
   for (const key of Object.keys(env)) {
-    if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$|KIN_SESSION$)/i.test(key)) delete env[key]
+    if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$|KIN_SESSION$|KIN_MCP_EMBED$)/i.test(key)) delete env[key]
   }
   const { stdout } = await exec(exe, ['usage', '--json'], { timeout: 12000, windowsHide: true, env })
   return parseAgyUsage(stdout, now)
 }
 
-function parseClaudeWindow(w, at, now) {
-  if (!w || typeof w.used_percentage !== 'number' || !Number.isFinite(w.used_percentage)) return null
-  if (w.used_percentage < 0 || w.used_percentage > 100) return null
-  let reset = null
-  if (typeof w.resets_at === 'number' && Number.isFinite(w.resets_at)) {
-    const ms = w.resets_at > 1e12 ? w.resets_at : w.resets_at * 1000
-    if (ms <= now) return null
-    reset = ms
+function parseClaudeReset(value, now) {
+  let ms = null
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    ms = value > 1e12 ? value : value * 1000
+  } else if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) ms = parsed
   }
-  return { left: Math.max(0, Math.min(100, Math.floor(100 - w.used_percentage))), reset, at }
+  if (ms === null) return { valid: true, reset: null }
+  if (ms <= now) return { valid: false, reset: null }
+  return { valid: true, reset: ms }
+}
+
+function parseClaudeWindow(w, at, now) {
+  if (!w || typeof w !== 'object') return null
+  const used = typeof w.used_percentage === 'number' ? w.used_percentage
+    : typeof w.utilization_precise === 'number' ? w.utilization_precise
+    : typeof w.utilization === 'number' ? w.utilization
+    : null
+  if (used === null || !Number.isFinite(used) || used < 0 || used > 100) return null
+  const { valid, reset } = parseClaudeReset(w.resets_at, now)
+  if (!valid) return null
+  return { left: Math.max(0, Math.min(100, Math.floor(100 - used))), reset, at }
 }
 
 function parseClaudeUsage(text, now = Date.now()) {
@@ -174,11 +187,44 @@ function parseClaudeUsage(text, now = Date.now()) {
   }
 }
 
-async function claudeUsage(file, now = Date.now()) {
-  const target = file || process.env.KIN_CLAUDE_USAGE_FILE ||
-    path.join(process.env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log'), 'claude-usage.json')
-  const text = await fs.readFile(target, 'utf8').catch(() => '')
-  return parseClaudeUsage(text, now)
+function parseClaudeCachedUtilization(text, now = Date.now()) {
+  if (!text) return null
+  try {
+    const data = JSON.parse(text)
+    const cached = data?.cachedUsageUtilization
+    const at = Number(cached?.fetchedAtMs)
+    const util = cached?.utilization
+    if (!util || !Number.isFinite(at) || at > now + 5000 || now - at > 7 * 86400000) return null
+    const fiveHour = parseClaudeWindow(util.five_hour, at, now)
+    const weekly = parseClaudeWindow(util.seven_day, at, now)
+    if (!fiveHour && !weekly) return null
+    return { provider: 'Claude', fiveHour, weekly }
+  } catch {
+    return null
+  }
 }
 
-module.exports={latestLimit,usage,parseAgyUsage,agyUsage,parseClaudeUsage,claudeUsage}
+function newestWindow(a, b) {
+  if (!a) return b || null
+  if (!b) return a
+  return b.at > a.at ? b : a
+}
+
+async function claudeUsage(file, now = Date.now(), claudeConfigFile) {
+  const target = file || process.env.KIN_CLAUDE_USAGE_FILE ||
+    path.join(process.env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log'), 'claude-usage.json')
+  const configPath = claudeConfigFile !== undefined ? claudeConfigFile
+    : file ? null
+    : process.env.KIN_CLAUDE_CONFIG_FILE || path.join(os.homedir(), '.claude.json')
+  const [hookText, configText] = await Promise.all([
+    fs.readFile(target, 'utf8').catch(() => ''),
+    configPath ? fs.readFile(configPath, 'utf8').catch(() => '') : Promise.resolve('')
+  ])
+  const fromHook = parseClaudeUsage(hookText, now)
+  const fromCache = parseClaudeCachedUtilization(configText, now)
+  const fiveHour = newestWindow(fromHook?.fiveHour, fromCache?.fiveHour)
+  const weekly = newestWindow(fromHook?.weekly, fromCache?.weekly)
+  return fiveHour || weekly ? { provider: 'Claude', fiveHour, weekly } : null
+}
+
+module.exports={latestLimit,usage,parseAgyUsage,agyUsage,parseClaudeUsage,parseClaudeCachedUtilization,claudeUsage}

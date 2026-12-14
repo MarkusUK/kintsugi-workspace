@@ -65,7 +65,7 @@ for (const target of targets) {
 }
 
 // Configure Antigravity's global MCP config (~/.gemini/config/mcp_config.json)
-// so agy has log_agent_work and get_recent_work available in every session.
+// so agy has both kintsugi-log (always) and kin (when running inside a connected Kintsugi pane).
 const mcpArgIndex = process.argv.indexOf('--mcp-script');
 const mcpScript = (mcpArgIndex !== -1 && process.argv[mcpArgIndex + 1]
   ? path.resolve(process.argv[mcpArgIndex + 1])
@@ -89,7 +89,15 @@ function configureAgyMcp() {
   }
   const servers = config.mcpServers && typeof config.mcpServers === 'object' && !Array.isArray(config.mcpServers)
     ? config.mcpServers : {};
-  if (Object.hasOwn(servers, 'kintsugi-log')) {
+  const missing = {};
+  if (!Object.hasOwn(servers, 'kintsugi-log')) {
+    missing['kintsugi-log'] = { command: 'node', args: [mcpScript] };
+  }
+  if (!Object.hasOwn(servers, 'kin')) {
+    missing.kin = { command: 'node', args: [mcpScript, '--workspace-optional'] };
+  }
+  const addedNames = Object.keys(missing);
+  if (!addedNames.length) {
     console.log(preview ? `[KEEP] ${agyMcpConfig}` : `[SKIP] Already configured: ${agyMcpConfig}`);
     return;
   }
@@ -99,11 +107,11 @@ function configureAgyMcp() {
   }
   fs.mkdirSync(path.dirname(agyMcpConfig), { recursive: true });
   const backup = raw ? backupFile(agyMcpConfig) : null;
-  config.mcpServers = { ...servers, 'kintsugi-log': { command: 'node', args: [mcpScript] } };
+  config.mcpServers = { ...servers, ...missing };
   fs.writeFileSync(agyMcpConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
   console.log(backup
-    ? `[OK] Added kintsugi-log MCP server (backup at ${backup}): ${agyMcpConfig}`
-    : `[OK] Configured kintsugi-log MCP server: ${agyMcpConfig}`);
+    ? `[OK] Added ${addedNames.join(', ')} MCP server (backup at ${backup}): ${agyMcpConfig}`
+    : `[OK] Configured ${addedNames.join(', ')} MCP server: ${agyMcpConfig}`);
 }
 
 configureAgyMcp();

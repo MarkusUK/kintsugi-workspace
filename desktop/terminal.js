@@ -85,7 +85,7 @@ async function launch(path='',fullscreen=false){
     ${layouts.quad.panes.map((_,i)=>`<label class="paneChoice"><span></span><select required name="pane${i}">${commandOptions(choices[i])}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember layout, commands and environments for this folder</label>
     <label><input name="resume" type="checkbox" ${saved.resume?'checked':''}> Resume last session in this folder when available</label>
-    <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex and Claude to shared Memory and session inboxes via MCP</label>
+    <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex, Claude and Antigravity to shared Memory and session inboxes via MCP</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
     <p class="muted">Choose a Codex home per pane to use different accounts. Shell default uses your PowerShell environment. Only open trusted folders.</p>
     <div class="row"><button class="cta">Start workspace</button>${button('powershell','Open PowerShell window','terminal')}</div></form>`)
@@ -445,11 +445,15 @@ function paintLimit(w,slot,pane){
   meter.innerHTML=items.join('')
 }
 async function refreshLimits(w){
-  if(!w||w!==team||work.hidden||document.hidden||w.readingLimits)return
+  if(!w||w!==team||work.hidden||document.hidden)return
+  if(w.readingLimits){w.queuedLimits=true;return}
   w.readingLimits=true
   try{
-    for(const {id,limit} of await kin.usage(w.id))w.limits[id]=limit
-    w.root.querySelectorAll('article').forEach((pane,slot)=>paintLimit(w,slot,pane))
+    do{
+      w.queuedLimits=false
+      for(const {id,limit} of await kin.usage(w.id))w.limits[id]=limit
+      if(w===team)w.root.querySelectorAll('article').forEach((pane,slot)=>paintLimit(w,slot,pane))
+    }while(w.queuedLimits&&w===team&&!work.hidden&&!document.hidden)
   }catch(error){report(error)}
   finally{w.readingLimits=false}
 }
@@ -1016,8 +1020,9 @@ kin.fullscreenChanged(enabled=>{
 function whenVisible(){
   if(!document.hidden)scheduleRefresh()
 }
-document.addEventListener('visibilitychange',whenVisible)
+document.addEventListener('visibilitychange',()=>{whenVisible();if(!document.hidden)refreshLimits(team)})
 kin.changed(whenVisible)
+kin.usageChanged(()=>refreshLimits(team))
 kin.open(args=>launch(args.path,args.fullscreen).catch(report))
 kin.initial().then(info=>{
   appVersion=info.version

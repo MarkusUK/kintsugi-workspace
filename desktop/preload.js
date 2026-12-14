@@ -20,5 +20,5 @@ contextBridge.exposeInMainWorld('kin', {
   fullscreenChanged: listen('fullscreen:changed'),
   input: (workspace, id, data) => ipcRenderer.send('pty:input', workspace, id, data),
   resize: (workspace, id, cols, rows) => ipcRenderer.send('pty:resize', workspace, id, cols, rows),
-  changed: listen('log:changed'), output: listen('pty:data'), exit: listen('pty:exit'), open: listen('open')
+  changed: listen('log:changed'), usageChanged: listen('usage:changed'), output: listen('pty:data'), exit: listen('pty:exit'), open: listen('open')
 })

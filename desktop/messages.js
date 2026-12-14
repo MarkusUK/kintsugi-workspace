@@ -1,6 +1,6 @@
 'use strict'
 // Agent-to-agent messages belong to the workspace and address immutable session IDs, never PTY input.
-const hasTools=(w,id)=>w.connected&&/^(codex(?: · .*)?|claude)$/.test(w.providers[id])
+const hasTools=(w,id)=>w.connected&&/^(codex(?: · .*)?|claude|agy)$/.test(w.providers[id])
 function postMessageToSession(w,from,to,body,replyTo){
   if(!w.alive[from]||!w.alive[to]||from===to)throw Error('Choose another running session.')
   if(replyTo&&!w.messages.some(m=>m.id===replyTo&&m.to===from&&m.from===to))throw Error('Invalid reply recipient.')

@@ -5,11 +5,11 @@ const fs=require('node:fs')
 const os=require('node:os')
 const path=require('node:path')
 const {branch,groupProjects}=require('../desktop/branch')
-const {usage,latestLimit,parseAgyUsage,agyUsage,parseClaudeUsage,claudeUsage}=require('../desktop/usage')
+const {usage,latestLimit,parseAgyUsage,agyUsage,parseClaudeUsage,parseClaudeCachedUtilization,claudeUsage}=require('../desktop/usage')
 const {shellOptions}=require('../desktop/providers')
 const {notify}=require('../desktop/queue')
 const {connectSession,call,tools}=require('../log/workspace')
-const {execFileSync}=require('node:child_process')
+const {execFileSync,execFile}=require('node:child_process')
 
 function fixture(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kin project '))
@@ -137,10 +137,47 @@ test('Claude statusLine receiver persists 5h and 7d rate limits for claudeUsage'
   assert.equal(reading.weekly.left,87)
   assert.equal(reading.weekly.reset,reset7d*1000)
   assert.equal(parseClaudeUsage(JSON.stringify({at:now,five_hour:{used_percentage:20,resets_at:Math.floor(now/1000)-10}}),now),null)
+  // Partial update preserves existing non-expired weekly window and supports ISO reset timestamps.
+  const reset5hNext=Math.floor(now/1000)+7200
+  execFileSync(process.execPath,[path.resolve('desktop/claude-usage.js')],{
+    env:{...process.env,KIN_CLAUDE_USAGE_FILE:file},
+    input:JSON.stringify({
+      rate_limits:{
+        five_hour:{used_percentage:40,resets_at:new Date(reset5hNext*1000).toISOString()}
+      }
+    }),
+    encoding:'utf8'
+  })
+  const merged=await claudeUsage(file)
+  assert.equal(merged.fiveHour.left,60)
+  assert.equal(merged.fiveHour.reset,reset5hNext*1000)
+  assert.equal(merged.weekly.left,87)
+  assert.equal(merged.weekly.reset,reset7d*1000)
+  // Fallback and freshest-window merge with ~/.claude.json cachedUsageUtilization.
+  const claudeCfg=path.join(dir,'claude.json')
+  const cacheReset5h=new Date(now+5400*1000).toISOString()
+  const cacheReset7d=new Date(now+5*86400*1000).toISOString()
+  fs.writeFileSync(claudeCfg,JSON.stringify({
+    cachedUsageUtilization:{
+      fetchedAtMs:now+1000,
+      utilization:{
+        five_hour:{utilization:24,utilization_precise:23.4,resets_at:cacheReset5h},
+        seven_day:{utilization:50,utilization_precise:49.2,resets_at:cacheReset7d}
+      }
+    }
+  }))
+  const parsedCache=parseClaudeCachedUtilization(fs.readFileSync(claudeCfg,'utf8'),now)
+  assert.equal(parsedCache.fiveHour.left,76)
+  assert.equal(parsedCache.weekly.left,50)
+  const fallbackOnly=await claudeUsage(path.join(dir,'missing.json'),now,claudeCfg)
+  assert.equal(fallbackOnly.provider,'Claude')
+  assert.equal(fallbackOnly.fiveHour.left,76)
+  assert.equal(fallbackOnly.weekly.left,50)
   const {args}=shellOptions({command:'claude'},{...process.env,KINTSUGI_DATA_DIR:dir})
   assert.match(args.at(-1),/--settings/)
   const cfg=JSON.parse(fs.readFileSync(path.join(dir,'claude-statusline.json'),'utf8'))
   assert.equal(cfg.statusLine.type,'command')
+  assert.equal(cfg.statusLine.refreshInterval,10)
   assert.match(cfg.statusLine.command,/claude-usage\.js/)
 })
 test('Kin tools authenticate a particular session, reject spoofing and revoke on stop',async t=>{
@@ -158,6 +195,52 @@ test('Kin tools authenticate a particular session, reject spoofing and revoke on
   session.close()
   await assert.rejects(call(session.key,'get_messages',{}),/disconnected/)
   assert.equal(received.length,1)
+})
+test('Antigravity Kin MCP supports --workspace-optional and KIN_MCP_EMBED fallback',async t=>{
+  const home=fixture(t)
+  const {env:embedEnv}=shellOptions({command:'agy'},{...process.env,USERPROFILE:home,HOME:home},'agy-session')
+  assert.equal(embedEnv.KIN_SESSION,'agy-session')
+  assert.equal(embedEnv.KIN_MCP_EMBED,'1')
+  const agyMcp=path.join(home,'.gemini','config','mcp_config.json')
+  fs.mkdirSync(path.dirname(agyMcp),{recursive:true})
+  fs.writeFileSync(agyMcp,JSON.stringify({mcpServers:{kin:{command:'node',args:['mcp-server.js','--workspace-optional']}}}))
+  const {env:dedicatedEnv}=shellOptions({command:'agy'},{...process.env,USERPROFILE:home,HOME:home},'agy-session')
+  assert.equal(dedicatedEnv.KIN_SESSION,'agy-session')
+  assert.equal(dedicatedEnv.KIN_MCP_EMBED,undefined)
+  const rpc=async (args,env,messages)=>{
+    const child=execFile(process.execPath,[path.resolve('log/mcp-server.js'),...args],{env,encoding:'utf8'})
+    let stdout=''
+    child.stdout.on('data',d=>{stdout+=d})
+    child.stdin.end(messages.map(m=>JSON.stringify(m)).join('\n')+'\n')
+    await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)})
+    return stdout.trim().split(/\r?\n/).filter(Boolean).map(l=>JSON.parse(l))
+  }
+  const baseEnv={...process.env}
+  delete baseEnv.KIN_SESSION
+  delete baseEnv.KIN_MCP_EMBED
+  const idle=await rpc(['--workspace-optional'],baseEnv,[
+    {jsonrpc:'2.0',id:1,method:'initialize',params:{}},
+    {jsonrpc:'2.0',id:2,method:'tools/list',params:{}}
+  ])
+  assert.equal(idle[0].result.serverInfo.name,'kin')
+  assert.deepEqual(idle[1].result.tools,[])
+  const received=[]
+  const session=connectSession((name,args)=>{received.push({name,args});return {self:1,sessions:[]}})
+  t.after(session.close)
+  const active=await rpc(['--workspace-optional'],{...baseEnv,KIN_SESSION:session.key},[
+    {jsonrpc:'2.0',id:1,method:'tools/list',params:{}},
+    {jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'list_sessions',arguments:{}}}
+  ])
+  assert.deepEqual(active[0].result.tools.map(t=>t.name),tools.map(t=>t.name))
+  assert.equal(JSON.parse(active[1].result.content[0].text).self,1)
+  const embedded=await rpc([],{...baseEnv,KIN_SESSION:session.key,KIN_MCP_EMBED:'1'},[
+    {jsonrpc:'2.0',id:1,method:'tools/list',params:{}},
+    {jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'list_sessions',arguments:{}}}
+  ])
+  assert.ok(embedded[0].result.tools.some(t=>t.name==='log_agent_work'))
+  assert.ok(embedded[0].result.tools.some(t=>t.name==='get_messages'))
+  assert.equal(JSON.parse(embedded[1].result.content[0].text).self,1)
+  assert.equal(received.length,2)
 })
 test('Codex and Claude receive per-launch configuration without putting the credential in arguments',{skip:process.platform!=='win32'},t=>{
   const home=fixture(t)

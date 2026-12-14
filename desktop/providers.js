@@ -17,9 +17,12 @@ function providers(home = os.homedir()) {
 }
 
 function resolveNode(env) {
-  return process.versions.electron ?
-    (env.Path || env.PATH || '').split(';').filter(p=>path.isAbsolute(p))
-      .map(p=>path.join(p,'node.exe')).find(p=>fs.existsSync(p)) : process.execPath
+  if (!process.versions.electron) return process.execPath
+  const dirs = (env.Path || env.PATH || '').split(';')
+    .map(p => p.trim().replace(/^"|"$/g, ''))
+    .filter(p => path.isAbsolute(p))
+  if (env.ProgramFiles) dirs.push(path.join(env.ProgramFiles, 'nodejs'))
+  return dirs.map(p => path.join(p, 'node.exe')).find(p => fs.existsSync(p))
 }
 
 function claudeStatusLineSettings(env) {
@@ -35,13 +38,27 @@ function claudeStatusLineSettings(env) {
     const dir = env.KINTSUGI_DATA_DIR || path.join(os.homedir(), '.kintsugi-log')
     const file = path.join(dir, 'claude-statusline.json')
     fs.mkdirSync(dir, { recursive: true })
-    const content = JSON.stringify({ statusLine: { type: 'command', command: `"${node}" "${hook}"` } })
+    const content = JSON.stringify({
+      statusLine: { type: 'command', command: `"${node}" "${hook}"`, refreshInterval: 10 }
+    })
     if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content) {
       fs.writeFileSync(file, content, 'utf8')
     }
     return file
   } catch {
     return null
+  }
+}
+
+function agyHasKinMcp(env) {
+  try {
+    const home = env.USERPROFILE || env.HOME || os.homedir()
+    const file = path.join(home, '.gemini', 'config', 'mcp_config.json')
+    if (!fs.existsSync(file)) return false
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return !!(parsed?.mcpServers && Object.hasOwn(parsed.mcpServers, 'kin'))
+  } catch {
+    return false
   }
 }
 
@@ -52,21 +69,26 @@ function shellOptions({command, codexHome}, parent = process.env, session, resum
     if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$)/i.test(key)) delete env[key]
   }
   delete env.KIN_SESSION
+  delete env.KIN_MCP_EMBED
   const quote = value => "'" + value.replaceAll("'", "''") + "'"
   let mcpFlags = ''
   if (session) {
     env.KIN_SESSION = session
-    const script = path.resolve(__dirname, '../log/mcp-server.js').replaceAll('\\','/')
-    // Use an absolute Node path. A checkout may contain its own node.exe.
-    const node = resolveNode(env)
-    if (!node) throw Error('Install Node.js or turn off Kin MCP for this launch.')
-    if (command === 'codex') {
-      const toml = value => value.includes("'") ? "'''" + value + "'''" : quote(value)
-      const options = ['command='+toml(node.replaceAll('\\','/')), "args=["+toml(script)+",'--workspace']", "env_vars=['KIN_SESSION']"]
-      mcpFlags = options.map(option=>' -c '+quote('mcp_servers.kin.'+option)).join('')
-    } else if (command === 'claude') {
-      const config = JSON.stringify({mcpServers:{kin:{command:node.replaceAll('\\','/'),args:[script,'--workspace']}}})
-      mcpFlags = ' --mcp-config ' + quote(config.replaceAll(' ','\\u0020').replaceAll('"','\\"'))
+    if (command === 'agy') {
+      if (!agyHasKinMcp(env)) env.KIN_MCP_EMBED = '1'
+    } else if (command === 'codex' || command === 'claude') {
+      const script = path.resolve(__dirname, '../log/mcp-server.js').replaceAll('\\','/')
+      // Use an absolute Node path. A checkout may contain its own node.exe.
+      const node = resolveNode(env)
+      if (!node) throw Error('Install Node.js or turn off Kin MCP for this launch.')
+      if (command === 'codex') {
+        const toml = value => value.includes("'") ? "'''" + value + "'''" : quote(value)
+        const options = ['command='+toml(node.replaceAll('\\','/')), "args=["+toml(script)+",'--workspace']", "env_vars=['KIN_SESSION']"]
+        mcpFlags = options.map(option=>' -c '+quote('mcp_servers.kin.'+option)).join('')
+      } else if (command === 'claude') {
+        const config = JSON.stringify({mcpServers:{kin:{command:node.replaceAll('\\','/'),args:[script,'--workspace']}}})
+        mcpFlags = ' --mcp-config ' + quote(config.replaceAll(' ','\\u0020').replaceAll('"','\\"'))
+      }
     }
   }
   if (command === 'claude') {
@@ -138,6 +160,7 @@ function quickShellOptions(shellDef, parent = process.env) {
     if (/^(ELECTRON_|NODE_OPTIONS|npm_|INIT_CWD$)/i.test(key)) delete env[key]
   }
   delete env.KIN_SESSION
+  delete env.KIN_MCP_EMBED
   if (shellDef.kind === 'cmd') {
     return { exe: shellDef.exe, args: [], env }
   }

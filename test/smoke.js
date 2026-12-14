@@ -256,6 +256,7 @@ async function smoke() {
     assert.ok(brief.includes('A selected decision')&&!brief.includes('Skip me'))
     await click('close')
     await p.locator('[data-memo]:visible').getByText('Edit').click()
+    await p.check('#memoForm [name=shared]')
     await p.fill('#memoForm [name=body]','Updated decision')
     await p.click('#memoForm button.cta')
     await p.getByText('Updated decision',{exact:true}).waitFor()
@@ -368,7 +369,7 @@ async function smoke() {
     await click('zoom:0')
     await click('sessions:0')
     await click('attach:0,2')
-    await p.evaluate(()=>team.terms[2].write('Scroll test\\r\\n'.repeat(110)))
+    await p.evaluate(()=>team.terms[2].write('Scroll test\r\n'.repeat(110)))
     await p.hover('#term2 .xterm')
     await onRight(2)
     await shot('swapped-max')
@@ -615,6 +616,55 @@ async function smoke() {
       await click('close')
     }
     console.log('PASS standalone shell destination and remembered single, side by side, stacked and four-pane layouts')
+    // Launch harmless PowerShell substitutes with real Kin transport and IPC.
+    await app.evaluate(({app})=>{
+      const load=process.getBuiltinModule('node:module').createRequire(app.getAppPath()+'/desktop/main.js')
+      const pty=load('node-pty')
+      const spawn=pty.spawn
+      globalThis.fixtureKeys=[]
+      pty.spawn=(shell,args,options)=>{
+        globalThis.fixtureKeys.push(options.env.KIN_SESSION)
+        return spawn(shell,['-NoProfile','-NoLogo'],options)
+      }
+      globalThis.restorePty=()=>{pty.spawn=spawn}
+    })
+    await click('launch:0')
+    await p.locator('#launch label:has(input[value="columns"])').click()
+    await p.selectOption('#launch [name=pane0]','codex')
+    await p.selectOption('#launch [name=pane1]','claude')
+    await p.check('#launch [name=connected]')
+    await p.click('#launch button.cta')
+    await p.locator('#term1 .xterm').waitFor()
+    const keys=await app.evaluate(()=>{globalThis.restorePty();return globalThis.fixtureKeys})
+    assert.ok(keys[0]&&keys[1]&&keys[0]!==keys[1])
+    const call=(id,name,args={})=>{
+      const result=execFileSync(process.execPath,[path.resolve('log/mcp-server.js'),'--workspace'],{
+        cwd:project,env:{...env,KIN_SESSION:keys[id]},encoding:'utf8',timeout:15000,
+        input:JSON.stringify({id:1,jsonrpc:'2.0',method:'tools/call',params:{name,arguments:args}})+'\n'
+      })
+      const response=JSON.parse(result)
+      if(response.error)throw Error(response.error.message)
+      return JSON.parse(response.result.content[0].text)
+    }
+    assert.equal(call(0,'list_sessions').self,1)
+    assert.deepEqual(call(1,'get_project_memory').map(n=>n.body),['Updated decision'])
+    assert.ok(call(1,'save_project_memory',{title:'Project hint',body:'Use the project folder'}).saved)
+    assert.ok(call(0,'get_project_memory').some(n=>n.title==='Project hint'))
+    assert.throws(()=>call(0,'send_message',{to:1,message:'no'}),/another running/)
+    const sent=call(0,'send_message',{to:2,message:'Review branch X'})
+    await click('sessions:0')
+    await click('attach:0,1')
+    await click('mail:0')
+    assert.equal(await p.locator('.mailHistory pre').textContent(),'Review branch X')
+    await click('close')
+    assert.equal(call(1,'get_messages')[0].id,sent.id)
+    assert.equal(call(1,'get_messages').length,0)
+    call(1,'send_message',{to:1,replyTo:sent.id,message:'Reviewed'})
+    assert.equal(call(0,'get_messages')[0].replyTo,sent.id)
+    await click('stop')
+    await p.locator('main .hero').waitFor()
+    assert.throws(()=>call(0,'get_project_memory'),/disconnected/)
+    console.log('PASS per-session MCP transport, private notes, replies through swaps and session revocation')
     const history=path.join(dir,'entries.jsonl')
     const rpc={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'log_agent_work',
       arguments:{title:'MCP entry',summary:'From a test tool',agent:'codex',filesChanged:['sample.js']}}}

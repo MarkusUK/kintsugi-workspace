@@ -1,6 +1,6 @@
 # Kintsugi Log
 
-For [Workspace background mode and migration](../README.md#run-in-the-background-on-windows), use the desktop settings and setup commands in the parent folder. The desktop app reuses an existing Log service or starts this bundled one. The instructions below are for standalone use. The CLI and MCP server can append offline entries to the shared local JSONL file.
+For [Workspace background mode and migration](../README.md#run-in-the-background-on-windows), use the desktop settings and setup commands in the parent folder. The desktop app reuses an existing Log service or starts this bundled one. The instructions below are for standalone use. The CLI and MCP server append offline entries only when the service refuses a connection. After a timeout, check Activity before retrying. The standalone server exposes `log_agent_work` and `get_recent_work`. The [workspace tools](../README.md#share-memory-and-messages-through-mcp) require a connected Kin pane.
 
 ## Agent integrations
 
@@ -13,7 +13,7 @@ Choose one route per task. The global instruction block uses the MCP tool if ava
    ```powershell
    npm install -g .
    ```
-   This registers `klog`, `kintsugi-server`, and `kintsugi-mcp` cleanly via npm.
+   This registers `klog`, `kintsugi-server`, `kintsugi-hook` and `kintsugi-mcp` cleanly via npm.
 3. Optional — wire the 6-line logging rule into `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, and `~/.codex/AGENTS.md`:
    ```powershell
    npm run configure-agents

@@ -117,7 +117,9 @@ function fitShortcuts(){
   $('#allProjects').hidden=repos.length<=rows
   box.innerHTML=shortcuts.map(r=>{
     const index=data.repos.indexOf(r)
-    const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name)+'</span>','projectName',r.repoPath||r.name)
+    const duplicate=repos.some(other=>other!==r&&other.name===r.name)
+    const parent=r.repoPath?.split(/[\\/]/).at(-2)||'History'
+    const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name+(duplicate?' · '+parent:''))+'</span>','projectName',r.repoPath||r.name)
     const w=workspaceFor(r.repoPath)
     const count=w?.alive.filter(Boolean).length||0
     const status=count?' · '+count+' running terminal'+(count===1?'':'s'):''

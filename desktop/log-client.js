@@ -86,6 +86,7 @@ class LogClient {
     const status = await this.starting
     const data = await request('/api/entries')
     if (!Array.isArray(data.entries) || !Array.isArray(data.repos)) throw Error('Invalid Log response')
+    await require('./branch').groupProjects(data)
     this.subscribe()
     return { ...data, address, dataDir: status.dataDir, managed: status.pid === this.child?.pid }
   }

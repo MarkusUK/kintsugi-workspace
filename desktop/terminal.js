@@ -84,6 +84,7 @@ async function launch(path='',fullscreen=false){
     </div>
     ${layouts.quad.panes.map((_,i)=>`<label class="paneChoice"><span></span><select required name="pane${i}">${commandOptions(choices[i])}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember layout, commands and environments for this folder</label>
+    <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex and Claude to shared Memory and session inboxes via MCP</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
     <p class="muted">Choose a Codex home per pane to use different accounts. Shell default uses your PowerShell environment. Only open trusted folders.</p>
     <div class="row"><button class="cta">Start workspace</button>${button('powershell','Open PowerShell window','terminal')}</div></form>`)
@@ -104,12 +105,12 @@ async function startTeam(values){
   const layout=values.layout
   const paneNames=layouts[layout].panes
   const providers=paneNames.map((_,i)=>values['pane'+i])
-  const w={id:++serial,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
-    branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],root:document.createElement('div')}
+  const w={id:++serial,connected:!!values.connected,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
+    limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
-  try {result=await kin.start(w.id,values.cwd,providers)}
+  try {result=await kin.start(w.id,values.cwd,providers,w.connected)}
   finally {starting=null}
   if(result.existing)return resume(teams.get(result.existing),!!values.fullscreen)
   const {cwd}=result
@@ -118,7 +119,7 @@ async function startTeam(values){
   try{
     localStorage.setItem('lastFolder',cwd)
     const key='providers:'+keyOf({repoPath:cwd})
-    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers}))
+    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected}))
     else localStorage.removeItem(key)
     if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
   }catch{toast('Could not save launch preferences.')}
@@ -131,8 +132,8 @@ async function startTeam(values){
     <div class="row">${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop','Stop workspace','danger')}</div></div>
     <div class="grid ${layout}">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
-    ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span>
-    ${providers.length>1?tool('mail:'+i,'mail','Messages for pane '+(i+1))+tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
+    ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
+    ${tool('mail:'+i,'mail','Messages for pane '+(i+1))}${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
     <div class="terminal" id="term${i}"></div></article>`).join('')}
     ${['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':''}
     ${['stacked','trio','quad'].includes(layout)?'<div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div>':''}</div>`
@@ -207,6 +208,25 @@ function installTerminal(workspace,i,box){
     workspace.pending[i]=[]
 }
 
+function paintLimit(w,slot,pane){
+  const id=w.slots[slot],meter=pane.querySelector('.limit')
+  const limit=w.limits[id]
+  meter.hidden=!w.alive[id]||!limit||limit.reset<=Date.now()
+  if(meter.hidden)return
+  meter.title='Last Codex reading at '+clock(limit.at)+' · '+limit.left+'% left in 5 hours · resets '+new Date(limit.reset).toLocaleString()
+  meter.setAttribute('aria-label',meter.title)
+  meter.innerHTML='<span>5h · '+limit.left+'% left</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+limit.left+'"></meter>'
+}
+async function refreshLimits(w){
+  if(!w||w!==team||work.hidden||document.hidden||w.readingLimits)return
+  w.readingLimits=true
+  try{
+    for(const {id,limit} of await kin.usage(w.id))w.limits[id]=limit
+    w.root.querySelectorAll('article').forEach((pane,slot)=>paintLimit(w,slot,pane))
+  }catch(error){report(error)}
+  finally{w.readingLimits=false}
+}
+setInterval(()=>refreshLimits(team),30000)
 function paintBranch(w,slot,pane){
   const info=w.branches[w.slots[slot]]
   const label=pane.querySelector('.paneBranch')
@@ -231,6 +251,7 @@ function updateStrips(w){
   w.root.querySelectorAll('article').forEach((pane,slot)=>{
     const id=w.slots[slot]
     paintBranch(w,slot,pane)
+    paintLimit(w,slot,pane)
     const name=sessionName(w,id)
     const button=pane.querySelector('.switcher')
     button.innerHTML=icon('terminal')+'<span>'+h(name)+'</span> ▾'
@@ -320,6 +341,8 @@ async function newSession(w,slot,command){
   w.boxes[id]=box
   attachSession(slot,id,w)
   installTerminal(w,id,box)
+  refreshLimits(w)
+  refreshBranches(w)
   refreshWorkspaceIndicators()
   if(w===team)focusPane(slot)
 }
@@ -385,6 +408,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   picker.onchange=()=>resume(teams.get(Number(picker.value)))
   updateStrips(w)
   refreshBranches(w)
+  refreshLimits(w)
   sidebar()
   setFullscreen(fullscreen)
   window.scrollTo(0,0)
@@ -508,6 +532,7 @@ kin.exit(({workspace,id,exitCode})=>{
   if(!w)return
   w.alive[id]=false
   const status=w.root.querySelector(`[data-pane="${w.slots.indexOf(id)}"] .state`)
+  updateStrips(w)
   if(status)status.textContent=`Exited · ${exitCode}`
   if(page==='dashboard'||page==='project'||page==='repositories')render()
   else refreshWorkspaceIndicators()

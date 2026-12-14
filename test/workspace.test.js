@@ -1,0 +1,104 @@
+'use strict'
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const os=require('node:os')
+const path=require('node:path')
+const {branch,groupProjects}=require('../desktop/branch')
+const {usage,latestLimit}=require('../desktop/usage')
+const {shellOptions}=require('../desktop/providers')
+const {notify}=require('../desktop/queue')
+const {connectSession,call,tools}=require('../log/workspace')
+const {execFileSync}=require('node:child_process')
+
+function fixture(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kin project '))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}))
+  return dir
+}
+test('nested log folders group into their parent while distinct worktrees stay separate',{skip:process.platform!=='win32'},async t=>{
+  const root=fixture(t),nested=path.join(root,'work','handoff'),other=path.join(root,'tree')
+  const git=path.join(root,'.git'),metadata=path.join(git,'worktrees','tree')
+  for(const p of [nested,metadata,other])fs.mkdirSync(p,{recursive:true})
+  fs.writeFileSync(path.join(git,'HEAD'),'ref: refs/heads/feature/demo\n')
+  fs.writeFileSync(path.join(other,'.git'),'gitdir: ../.git/worktrees/tree\n')
+  fs.writeFileSync(path.join(metadata,'HEAD'),'ref: refs/heads/other\n')
+  const repos=[root,nested,other].map(repoPath=>({name:'demo',repoPath}))
+  const data={repos,entries:repos.map(r=>({...r}))}
+  await groupProjects(data)
+  assert.deepEqual(data.repos.map(r=>r.repoPath),[root,other])
+  assert.deepEqual(data.entries.map(r=>r.repoPath),[root,root,other])
+  assert.equal(await branch(nested),'feature/demo')
+  assert.equal(await branch(other),'other')
+  fs.writeFileSync(path.join(metadata,'HEAD'),'a'.repeat(40))
+  assert.equal(await branch(other),'Detached · aaaaaaaa')
+})
+test('five hour readings only include fresh Codex percentages for the chosen home',async t=>{
+  const now=Date.now(),stamp=new Date(now).toISOString(),reset=(Math.floor(now/1000)+1000)*1000
+  function record(used,minutes=300){
+    return JSON.stringify({timestamp:stamp,type:'event_msg',payload:{type:'token_count',rate_limits:{
+      limit_id:'codex',primary:{used_percent:used,window_minutes:minutes,resets_at:reset/1000}
+    }}})
+  }
+  for(const value of [10,82,100]){
+    const home=fixture(t),dir=path.join(home,'sessions',...stamp.slice(0,10).split('-'))
+    fs.mkdirSync(dir,{recursive:true})
+    fs.writeFileSync(path.join(dir,'rollout-test.jsonl'),[record(20),record(value),record(77,10080),'invalid'].join('\n'))
+    assert.deepEqual(await usage(home,now),{left:100-value,reset,at:now})
+  }
+  assert.equal(latestLimit(record(101),now),null)
+  assert.equal(latestLimit(record(30),reset),null)
+})
+test('Kin tools authenticate a particular session, reject spoofing and revoke on stop',async t=>{
+  const received=[]
+  const session=connectSession((name,args)=>{received.push({name,args});return 'delivered'})
+  t.after(session.close)
+  assert.deepEqual(tools.map(t=>t.name),['list_sessions','send_message','get_messages','get_project_memory','save_project_memory'])
+  const input={to:2,message:'Review X'}
+  assert.equal(await call(session.key,'send_message',input),'delivered')
+  await assert.rejects(call(session.key,'send_message',{...input,from:1}),/Unknown field/)
+  await assert.rejects(call(session.key,'get_project_memory',{path:'elsewhere'}),/Unknown field/)
+  await assert.rejects(call(session.key,'save_project_memory',{title:'Test',body:' '}),/Invalid/)
+  await assert.rejects(call(session.key,'get_messages',{waitSeconds:80}),/Invalid/)
+  await assert.rejects(call(session.key.split('.')[0]+'.'+'0'.repeat(48),'list_sessions',{}),/disconnected/)
+  session.close()
+  await assert.rejects(call(session.key,'get_messages',{}),/disconnected/)
+  assert.equal(received.length,1)
+})
+test('Codex and Claude receive per-launch configuration without putting the credential in arguments',{skip:process.platform!=='win32'},t=>{
+  const home=fixture(t)
+  const parent={...process.env,KIN_SESSION:'old'}
+  assert.equal(shellOptions({command:'PowerShell'},parent).env.KIN_SESSION,undefined)
+  for(const command of ['codex','claude']){
+    const {env,args}=shellOptions({command,codexHome:command==='codex'?home:undefined},parent,'test-session')
+    assert.equal(env.KIN_SESSION,'test-session')
+    assert.ok(!args.join(' ').includes('test-session'))
+    const script='function '+command+' { & '+ "'"+process.execPath.replaceAll("'","''")+"'"+' -p '+ "'JSON.stringify(process.argv.slice(1))' -- @args }; "+args.at(-1)
+    const params=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-Command',script],{env,encoding:'utf8'}))
+    if(command==='claude'){
+      assert.equal(params[0],'--mcp-config')
+      assert.equal(JSON.parse(params[1]).mcpServers.kin.args[1],'--workspace')
+    }else{
+      assert.ok(params.includes("mcp_servers.kin.env_vars=['KIN_SESSION']"))
+      assert.ok(params.some(v=>v.includes("mcp-server.js','--workspace']")))
+      assert.equal(env.CODEX_HOME,home)
+    }
+  }
+})
+test('only a user-selected thread UUID and a fixed prompt reach the Codex queue',async t=>{
+  const home=fixture(t)
+  const id='aaaa0000-0000-0000-0000-000000000000'
+  fs.writeFileSync(path.join(home,'codex.exe'),'')
+  let calls=0
+  const exec=async (exe,args,options)=>{
+    assert.equal(exe,path.join(home,'codex.exe'))
+    assert.equal(options.env.CODEX_HOME,home)
+    assert.deepEqual(args.slice(0,4),['queue','--thread',id,'--message'])
+    assert.match(args[4],/get_messages/)
+    assert.equal(args.length,5)
+    calls++
+  }
+  await assert.rejects(notify(id+'; extra',home,{PATH:home},exec),/Invalid/)
+  await notify(id,home,{PATH:home},exec)
+  assert.equal(calls,1)
+})

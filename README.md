@@ -1,13 +1,40 @@
 # Kintsugi Workspace
 
-A local Windows workspace for coordinating coding agents across repositories. **Kin is the selected design.** The early desktop app runs on Windows with Node 22.12+ and Git. Development has been tested with Node 24.
+Kintsugi (Kin) is a Windows desktop app for working with coding agents across local Git repositories.
 
-## Run the desktop app
+## Set up a Windows PC
 
-```powershell
-npm ci
-npm run install:launcher
+Use Windows 11, Git for Windows and Node.js 24 LTS with npm. The minimum Node version is 22.12. Sign in to GitHub with an account that can clone this repository. On a managed work PC, check that your organisation allows Electron, PowerShell, and your chosen agent CLIs.
+
+Open **Command Prompt** in a folder you can write to, such as your user folder. Run these commands one at a time.
+
+```bat
+git --version
+node --version
+npm.cmd --version
+git clone https://github.com/MarkusUK/kintsugi-workspace.git
+cd kintsugi-workspace
+npm.cmd ci
+npm.cmd run install:launcher
+kintsugi
 ```
+
+The first install downloads Electron and the Windows terminal dependencies. If Windows cannot find `kintsugi`, launch **Kintsugi** from Start, or run `npm.cmd start` from the checkout. Check that the folder printed by `npm.cmd prefix -g` is on your user PATH and reopen Command Prompt. Keep the checkout in place.
+
+1. Open **Settings → Repository discovery**, add the parent folder of your projects and select **Save and rescan**. The **+** beside Projects can also add an individual folder.
+2. Choose a trusted checkout, select **One pane → PowerShell**, then **Start workspace**. Type `git status` to verify the working folder. Kin uses Windows PowerShell for its panes even if you installed it from Command Prompt.
+3. Install and sign in to any agent CLIs you want separately on this PC. Check that `codex`, `claude`, `agy` or `gemini` launches in Windows PowerShell. For private repository issues, install GitHub CLI and run `gh auth login`. Kin does not transfer credentials, project notes, profile settings or history between computers.
+4. For a second Codex account, run the following in a **new Command Prompt**. Sign in with the second account, close the prompt, then fully quit Kin from the tray and reopen it. Select the matching Codex home in each pane.
+
+```bat
+set "CODEX_HOME=%USERPROFILE%\.codex-account2"
+if not exist "%CODEX_HOME%" mkdir "%CODEX_HOME%"
+codex login
+```
+
+To update later, finish any running work, choose **Quit Kintsugi** from the tray, then run `git pull --ff-only` and `npm.cmd ci` in the checkout. Reopen Kin from Start. If you separately installed the Log commands, run `npm.cmd run setup -- --migrate` to update that copy as well.
+
+## Launching and using Kin
 
 After this one-time setup, search for **Kintsugi** in the Windows Start Menu or use the following commands from any directory.
 
@@ -34,16 +61,34 @@ Windows minimise, maximise and close controls share the top row with Kin. Drag t
 - **Projects** — the sidebar shows the shortcuts that fit, including your selected project. Use **All** for the full repository list. Use the sidebar plus button to add a local folder without changing your scan settings or starting agents. Select a project to open its overview, activity, board, notes or workspace. **Open on GitHub** opens the project’s GitHub origin in your browser. Removing a shortcut keeps its history and files. Scanning may still discover the same folder.
 - **Task board** stores private tasks per checkout or in a personal inbox. Set a worker, filter by worker and move tasks through Queued, Working, Review and Done. Assignment is a local label and starts no processes. Project records live in the desktop profile’s local storage, unencrypted and separate from Log.
 - **GitHub Issues** load alongside local tasks when you open a project's Task board. Kin reads the checkout's GitHub `origin` and requests open issues using the existing GitHub CLI sign-in when available. Public issues also work without the CLI. For private repositories, sign in with `gh auth login`. Use **GitHub Issues** to supply a missing origin, **Issue settings** to change repository or state, or **Local only** to hide issues. Issue content stays in memory. Only progress, local worker and issue ID are retained for the selected project. Moving to Done changes only local progress. GitHub handles creation, comments, edits and closing in your browser after confirmation.
-- **Memory** keeps attributed notes per project. Search, edit or pin them. Only notes you check appear in the briefing preview, which you can copy and share manually. Filtering a note out deselects it. No notes are added to agent instructions.
+- **Memory** keeps attributed project notes. Pinning changes order. **Include in briefing** selects a note for manual preview and copy. **Share with connected agents** is a separate, persistent choice for MCP. Existing notes start private.
 - **Workspaces** open beside the sidebar. Use the **+** in the workspace toolbar to open another folder, then use the folder dropdown or Dashboard to switch. Reopening the same folder returns to its existing workspace. Full screen hides the sidebar and Windows frame. **Dashboard** takes you home and **Activity** opens the project journal. Both leave full screen and keep the shells running.
 - **PowerShell** — select **Open PowerShell window** on a project page or in launch options to open an independent Windows PowerShell window in the folder. It stays open when Kin quits. For a shell inside Kin, select **One pane** and **PowerShell**.
 - **Pane setup** offers one pane, two side by side, two stacked, three in the original split or four in a 2×2 grid. Only selected panes start. For Antigravity, select **agy**. Kin checks PowerShell first, then tries `%LOCALAPPDATA%\agy\bin\agy.exe`. For two Codex accounts, choose **codex · .codex** and **codex · .codex-account2** in separate panes. Kin lists matching home folders at startup and sets `CODEX_HOME` separately for each selected shell. **codex · shell default** uses your usual environment. Check the account in each CLI before working. Tick **Remember layout, commands and environments** to reuse that mapping for the folder.
 - **Pane controls** let you drag dividers or double-click a heading to zoom. Alt+Shift+I hides the toolbar. Escape restores the split or toolbar. Click a session name to swap panes, park a shell, start another, resume a parked session or stop one. Each workspace supports up to nine running shells. Parked and background processes can still write to disk. Use one writer at a time in a shared checkout. **Stop workspace** ends only that folder’s sessions. Quitting ends all workspaces after confirmation.
-- **Messages** are local to one workspace. Select terminal text if desired, click the pane’s envelope, choose another running pane and review the text before sending. The receiving session’s envelope shows an unread count, even after a swap. Open it to reply or copy the message for manual paste into the agent. Kin never types the message into a terminal or submits a turn. Messages stay in memory until the workspace stops.
+- **Messages** are local to one workspace. Select terminal text if desired, click the pane’s envelope, choose another running pane and review the text before sending. The receiving session’s envelope shows an unread count, even after a swap. Open it to reply or copy the message for manual paste into the agent. Kin never types a message into a terminal. Automatic Codex prompts require separate, one-time activation below. Messages stay in memory until the workspace stops.
 - **Existing Log installation** works immediately. Kin reuses the service on 127.0.0.1 port 4789 and leaves it running. If absent, Kin runs the bundled server for the app lifetime. Existing instructions, MCP and `klog` keep working. Offline CLI entries append to `~/.kintsugi-log/entries.jsonl`. Back up this folder before experimenting. The service is local and unencrypted, so avoid logging secrets.
 - **New machine** — run `npm run setup` to preview. Opt in with `npm run setup -- --apply` to globally install the bundled CLI tools if klog is absent and add missing rules for Codex, Gemini and Claude. Existing files are backed up before appending. Restart those agents. The commands install as a copy independent of the source checkout. See [Log](log/README.md) for optional MCP, hooks and a standalone service. Use one logging route per task to avoid duplicates.
 - **Isolation** — set both `KINTSUGI_DATA_DIR` and a free `KINTSUGI_PORT` in the same environment for both the server and clients. A running service on the selected port owns the history. Quit Kin before changing ports.
 - **Checks** — `npm test` checks the issue adapter, launch environments and agent setup with disposable fixtures. `npm run test:smoke` drives the actual Electron window via Playwright using a temporary profile, history and Git repo. It tests all five layouts, concurrent workspaces and parked sessions. Browser and external window requests are intercepted. Your usual PowerShell profile runs. No agent CLIs are started.
+
+## Terminal shortcuts and status
+
+**Shift+Enter** sends a modified Return through the Windows console. In prompts that support multiline input this adds a line. **Enter** submits. **Ctrl+V**, **Ctrl+Shift+V** and **Shift+Insert** paste clipboard text. Kin asks before pasting multiple lines. A clipboard containing only an image can still use the agent’s media shortcut.
+
+Each pane shows the branch of its shell directory. The label follows the session when you swap panes. Shells start in one checkout and share its branch. To work on different branches at once use separate Git worktrees. The label follows PowerShell directory changes and cannot see an internal directory change inside an agent subprocess.
+
+Codex panes show the last available **5h percentage remaining**. Hover for the reading and reset times. Kin checks recent local Codex rate-limit events for that home every 30 seconds. Only the percentage and timestamps reach the dashboard. A reading may lag, particularly after an account switch. The meter disappears when there is no valid five-hour reading. Other CLIs retain their native usage displays.
+
+## Share Memory and messages through MCP
+
+In **Open workspace**, tick **Connect Codex and Claude to shared Memory and session inboxes via MCP**. This adds a per-session `kin` server to those launches. No global MCP setup is required. A remembered layout also remembers this choice. Other providers, including agy, keep the manual envelope workflow.
+
+- In **Memory**, edit a project note and tick **Share with connected agents**. Connected agents can read it with `get_project_memory`. The server asks agents to check shared notes and mail before work. You can also explicitly ask them to do so. `save_project_memory` appends an attributed shared note. It cannot replace or delete existing notes. Removing sharing stops future reads, but cannot recall content already seen.
+- In the first pane, try “Use Kin to list sessions. Ask the other Codex account to review branch feature/login and send findings back here.” The agent uses `list_sessions` and `send_message`. Check the target account and session number when there are multiple matches. Envelopes show the same history. Messages stay with their original session when panes are swapped or parked.
+- By default the recipient checks with `get_messages` on its next turn. You can ask it to wait for up to 45 seconds using `waitSeconds`, or ask “Check Kin mail and reply to the sender.” Use `replyTo` with the original message ID for a threaded reply. Reading in Kin does not consume the agent's inbox. Stopping a workspace clears messages and disconnects its tools.
+- For **one automatic Codex prompt**, open the receiving pane’s envelope, expand **Codex inbox prompt**, paste that thread’s UUID from `/status` and select **Enable once**. The next agent message queues a fixed inbox check with `codex queue` under the receiving account. This can use tokens. It requires a CLI with queue support and a loaded thread. A queued prompt does not guarantee execution. Verify the reply in the envelope. Re-enable for another prompt. Kin never forwards the message body as a shell command.
+- Use only trusted checkouts and agents. Processes in a connected pane can use its local connection. Treat messages and notes as untrusted input. Keep credentials out of both. Your model provider receives whatever context its agent reads. GitHub Issues remain separate from the MCP tools.
 
 ## Run in the background on Windows
 

@@ -9,6 +9,9 @@ const github = require('./github')
 const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
 const { providers, shellOptions } = require('./providers')
+const {connectSession} = require('../log/workspace')
+const {notify,uuid} = require('./queue')
+const {randomUUID} = require('node:crypto')
 const commands = providers()
 const workspaces = new Map()
 const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
@@ -55,11 +58,48 @@ function workspaceDirectory(folder) {
   if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a directory.')
   return cwd
 }
-function spawnPane({workspace, cwd, terminals}, id, command) {
-  const {args, env} = shellOptions(commands.get(command))
-  const term = require('node-pty').spawn(shell, args, {
-    cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+const pending = new Map()
+ipcMain.on('workspace:response', (event, key, result, error) => {
+  if (trusted(event)) pending.get(key)?.finish(result, error)
+})
+function relay(workspace, id, term, name, args) {
+  if (!term || workspaces.get(workspace)?.terminals.get(id) !== term) throw Error('Session closed')
+  if (pending.size >= 64) throw Error('Too many simultaneous Kin requests')
+  return new Promise((resolve,reject) => {
+    const key = randomUUID()
+    function finish(result,error) {
+      clearTimeout(timer)
+      pending.delete(key)
+      if (error) reject(Error(error))
+      else resolve(result)
+    }
+    const timer = setTimeout(() => finish(null,'Kin timed out. Check your inbox before retrying.'),50000)
+    pending.set(key, {term,finish})
+    send('workspace:request', {key,workspace,id,name,args})
   })
+}
+function disconnect(term) {
+  term.connection?.close()
+  for (const request of pending.values()) if (request.term === term) request.finish(null,'Session closed')
+}
+function spawnPane({workspace, cwd, terminals, connected}, id, command) {
+  const provider = commands.get(command)
+  let term
+  const connection = connected && ['codex','claude'].includes(provider.command) ?
+    connectSession((name,args) => relay(workspace,id,term,name,args)) : null
+  try {
+    const {args,env} = shellOptions(provider, process.env, connection?.key)
+    term = require('node-pty').spawn(shell, args, {
+      cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+    })
+    term.connection = connection
+    if (provider.command==='codex') {
+      term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
+    }
+  } catch (error) {
+    connection?.close()
+    throw error
+  }
   term.directory = cwd
   terminals.set(id, term)
   let queue = '', timer
@@ -77,6 +117,7 @@ function spawnPane({workspace, cwd, terminals}, id, command) {
     clearTimeout(timer)
     if (terminals.get(id) !== term) return
     flush()
+    disconnect(term)
     terminals.delete(id)
     send('pty:exit', { workspace, id, exitCode })
   })
@@ -85,6 +126,7 @@ function stopWorkspace({workspace, terminals}) {
   workspaces.delete(workspace)
   for (const [id, term] of terminals) {
     terminals.delete(id)
+    disconnect(term)
     try { term.kill() } catch {}
   }
 }
@@ -235,6 +277,35 @@ ipcMain.on('pty:directory', (event, workspace, id, directory) => {
   const term = workspaces.get(workspace)?.terminals.get(id)
   if (term) term.directory = path.normalize(directory)
 })
+handle('inbox:arm', (workspace, id, thread) => {
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (!term?.connection || !term.home) throw Error('Connect a Codex session first.')
+  if (typeof thread !== 'string' || (thread && !uuid.test(thread))) throw Error('Enter the session UUID shown by Codex /status.')
+  term.thread = thread
+})
+handle('inbox:notify', async (workspace,id) => {
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (!term?.thread) return ''
+  const thread = term.thread
+  term.thread = ''
+  try {
+    await notify(thread,term.home)
+    return 'Inbox prompt queued with Codex'
+  } catch {
+    return 'Could not confirm Codex prompt. Check the inbox manually.'
+  }
+})
+handle('usage', async workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) return []
+  const accounts = new Map()
+  return Promise.all([...w.terminals].map(async ([id,term]) => {
+    const home = term.home
+    if (!home) return {id}
+    if (!accounts.has(home)) accounts.set(home,require('./usage').usage(home).catch(()=>null))
+    return {id,limit:await accounts.get(home)}
+  }))
+})
 handle('branches', async workspace => {
   const w = workspaces.get(workspace)
   if (!w) return []
@@ -264,14 +335,14 @@ handle('powershell', async folder => {
     "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory (Get-Location).Path -WindowStyle Normal -ErrorAction Stop"],
     {cwd, env, windowsHide:true})
 })
-handle('start', (workspace, folder, team) => {
+handle('start', (workspace, folder, team, connected = false) => {
   if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
   if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
       !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
   const cwd = workspaceDirectory(folder)
   const existing = [...workspaces.values()].find(w => w.cwd.toLowerCase() === cwd.toLowerCase())
   if (existing) return {existing:existing.workspace}
-  const w = {workspace, cwd, paneCount:team.length, terminals:new Map()}
+  const w = {workspace, cwd, connected:connected === true, paneCount:team.length, terminals:new Map()}
   try {
     team.forEach((command, id) => spawnPane(w, id, command))
   } catch (error) {
@@ -298,6 +369,7 @@ handle('session:stop', (workspace, id) => {
   if (!term) return true
   if (!confirm('End session ' + (id + 1) + '?', 'This will stop its shell and any running process.', 'Stop session')) return false
   term.kill()
+  disconnect(term)
   terminals.delete(id)
   return true
 })

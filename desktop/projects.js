@@ -3,7 +3,7 @@
 const folderList=()=>JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
 function withFolders(repos){
   const all=new Map(repos.map(r=>[keyOf(r),r]))
-  const pinned=folderList().map(repoPath=>{
+  const pinned=[...new Map(folderList().map(dir=>[keyOf({repoPath:dir}),dir])).values()].map(repoPath=>{
     const folder={repoPath,name:projectName(repoPath),count:0}
     const key=keyOf(folder)
     const row=all.get(key)||folder

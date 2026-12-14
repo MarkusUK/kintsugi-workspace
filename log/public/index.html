@@ -1,0 +1,1920 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KINTSUGI LOG // 金継ぎ記録</title>
+  <style>
+    :root {
+      --bg-ink: #0D0C0B;
+      --bg-paper: #141210;
+      --bg-card: #191614;
+      --bg-card-hover: #1E1B18;
+      --bg-elevated: #221E1A;
+
+      --gold: #D4AF37;
+      --gold-soft: #C5A059;
+      --gold-dim: rgba(212, 175, 55, 0.24);
+      --gold-faint: rgba(212, 175, 55, 0.08);
+      --gold-glow: rgba(212, 175, 55, 0.35);
+
+      --hanko: #C93B3B;
+      --hanko-dim: rgba(201, 59, 59, 0.16);
+
+      --text-primary: #F0ECE3;
+      --text-secondary: #B8B0A2;
+      --text-muted: #7C756A;
+
+      --border-subtle: rgba(240, 236, 227, 0.07);
+      --border-gold: rgba(212, 175, 55, 0.32);
+
+      /* Subtle tasteful agent accents */
+      --agent-claude: #E09168;
+      --agent-gemini: #76B1E5;
+      --agent-codex: #72C79E;
+      --agent-antigravity: #C594E8;
+      --agent-other: #B8B0A2;
+
+      --status-success: #72C79E;
+      --status-partial: #E5B95C;
+      --status-error: #DF6464;
+
+      --font-serif: 'Shippori Mincho', Georgia, 'Times New Roman', serif;
+      --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      background-color: var(--bg-ink);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle washi paper noise & ambient gold corner seam */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.035;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* Decorative subtle kintsugi gold crack in top-right background */
+    .kintsugi-bg-crack {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 420px;
+      height: 360px;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.16;
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 28px 24px 96px;
+    }
+
+    /* Header */
+    .top-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 20px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border-subtle);
+      position: relative;
+    }
+
+    .top-header::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: -1px;
+      width: 140px;
+      height: 1px;
+      background: linear-gradient(90deg, var(--gold), transparent);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .hanko-seal {
+      width: 44px;
+      height: 44px;
+      border: 1.5px solid var(--hanko);
+      border-radius: 5px;
+      display: grid;
+      place-items: center;
+      color: var(--hanko);
+      font-family: var(--font-serif);
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 1.05;
+      letter-spacing: 0.04em;
+      background: var(--hanko-dim);
+      box-shadow: inset 0 0 10px rgba(201, 59, 59, 0.12);
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .brand-titles h1 {
+      font-family: var(--font-serif);
+      font-weight: 600;
+      font-size: 1.55rem;
+      letter-spacing: 0.08em;
+      color: var(--text-primary);
+      line-height: 1.15;
+    }
+
+    .brand-subtitle {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-subtitle .jp {
+      color: var(--gold-soft);
+      font-family: var(--font-serif);
+      letter-spacing: 0.18em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-paper);
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-success);
+      box-shadow: 0 0 8px var(--status-success);
+      animation: pulse 2.4s infinite ease-in-out;
+    }
+
+    .live-dot.offline {
+      background: var(--status-error);
+      box-shadow: none;
+      animation: none;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .btn {
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:hover {
+      border-color: var(--gold-dim);
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+    }
+
+    .btn-gold {
+      border-color: var(--border-gold);
+      color: var(--gold);
+      background: var(--gold-faint);
+    }
+
+    .btn-gold:hover {
+      background: rgba(212, 175, 55, 0.16);
+      border-color: var(--gold);
+      color: #F4DA7E;
+    }
+
+    /* Stats Strip */
+    .stats-strip {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      padding: 16px 0 14px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      flex-wrap: wrap;
+    }
+
+    .stat-item strong {
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-weight: 500;
+      margin-right: 5px;
+    }
+
+    .stat-item .gold-num {
+      color: var(--gold);
+    }
+
+    /* Sticky Filter Bar */
+    .controls-panel {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(13, 12, 11, 0.9);
+      backdrop-filter: blur(12px);
+      padding: 14px 0 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .repo-bar-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .repo-tabs {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      flex: 1;
+      max-height: 104px;
+      overflow-y: auto;
+      padding-bottom: 2px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--gold-dim) transparent;
+    }
+
+    .repo-bar-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .btn-mini {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      padding: 5px 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-paper);
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+
+    .btn-mini:hover {
+      border-color: var(--gold-dim);
+      color: var(--text-primary);
+    }
+
+    .btn-mini.active {
+      border-color: var(--gold-soft);
+      color: var(--gold);
+      background: var(--gold-faint);
+    }
+
+    .repo-pill.is-empty {
+      border-style: dashed;
+      opacity: 0.72;
+    }
+
+    .repo-pill.is-empty:hover,
+    .repo-pill.is-empty.active {
+      opacity: 1;
+      border-style: solid;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      background: var(--bg-ink);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.86rem;
+      color: var(--text-primary);
+    }
+
+    .checkbox-row input[type="checkbox"] {
+      accent-color: var(--gold);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    .dir-status-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 6px;
+    }
+
+    .dir-status-item {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 5px 9px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .dir-status-item.ok { color: var(--status-success); }
+    .dir-status-item.missing { color: var(--status-error); }
+
+    .settings-footnote {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
+    .repo-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-paper);
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .repo-pill:hover {
+      border-color: var(--gold-dim);
+      color: var(--text-primary);
+    }
+
+    .repo-pill.active {
+      border-color: var(--gold);
+      background: var(--gold-faint);
+      color: var(--gold);
+    }
+
+    .repo-pill .count {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      opacity: 0.7;
+    }
+
+    .search-filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .search-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .search-wrap input {
+      width: 100%;
+      background: var(--bg-paper);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 8px 12px 8px 34px;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.85rem;
+      outline: none;
+      transition: border-color 0.18s ease;
+    }
+
+    .search-wrap input:focus {
+      border-color: var(--gold-soft);
+    }
+
+    .search-wrap input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      pointer-events: none;
+    }
+
+    .agent-filters {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .agent-chip {
+      font-size: 0.74rem;
+      font-family: var(--font-mono);
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.16s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .agent-chip:hover {
+      color: var(--text-primary);
+      border-color: rgba(240, 236, 227, 0.2);
+    }
+
+    .agent-chip.active {
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+      border-color: var(--gold-soft);
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    /* Editorial Kintsugi Timeline */
+    .timeline-container {
+      position: relative;
+      padding-left: 28px;
+    }
+
+    /* The signature continuous vertical gold Kintsugi spine */
+    .timeline-container::before {
+      content: "";
+      position: absolute;
+      left: 9px;
+      top: 12px;
+      bottom: 12px;
+      width: 1.5px;
+      background: linear-gradient(
+        180deg,
+        var(--gold) 0%,
+        rgba(212, 175, 55, 0.45) 35%,
+        rgba(212, 175, 55, 0.15) 85%,
+        transparent 100%
+      );
+    }
+
+    .date-divider {
+      position: relative;
+      margin: 26px 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold-soft);
+    }
+
+    .date-divider:first-child {
+      margin-top: 0;
+    }
+
+    .date-divider::before {
+      content: "";
+      position: absolute;
+      left: -23px;
+      width: 9px;
+      height: 1px;
+      background: var(--gold-dim);
+    }
+
+    .date-divider .line {
+      flex: 1;
+      height: 1px;
+      background: var(--border-subtle);
+    }
+
+    /* Entry Card */
+    .entry-card {
+      position: relative;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      margin-bottom: 12px;
+      transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .entry-card.is-expanded {
+      border-color: var(--border-gold);
+      background: var(--bg-paper);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(212, 175, 55, 0.08);
+      margin-bottom: 18px;
+    }
+
+    .entry-card.just-arrived {
+      animation: slideInGold 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes slideInGold {
+      0% { opacity: 0; transform: translateY(-14px); box-shadow: 0 0 24px var(--gold-glow); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Spine Node */
+    .entry-node {
+      position: absolute;
+      left: -23.5px;
+      top: 19px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--bg-ink);
+      border: 1.5px solid var(--gold-soft);
+      transition: all 0.2s ease;
+    }
+
+    .entry-card.is-expanded .entry-node {
+      background: var(--gold);
+      border-color: var(--gold);
+      box-shadow: 0 0 12px var(--gold-glow);
+      transform: scale(1.15);
+    }
+
+    .entry-card.is-latest .entry-node {
+      border-radius: 2px;
+      transform: rotate(45deg) scale(1.1);
+    }
+
+    /* Collapsed / Header Row */
+    .entry-header {
+      padding: 13px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .entry-card:not(.is-expanded) .entry-header:hover {
+      background: var(--bg-card-hover);
+      border-radius: 8px;
+    }
+
+    .entry-header-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .entry-time {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      width: 46px;
+    }
+
+    .repo-badge {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--gold-soft);
+      background: var(--gold-faint);
+      border: 1px solid var(--gold-dim);
+      padding: 2px 8px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      max-width: 170px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .agent-pill {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .collapsed-title {
+      font-size: 0.9rem;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 400;
+    }
+
+    .entry-card.is-expanded .collapsed-title {
+      display: none;
+    }
+
+    .entry-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .latest-seal {
+      font-family: var(--font-serif);
+      font-size: 0.68rem;
+      color: var(--hanko);
+      border: 1px solid rgba(201, 59, 59, 0.5);
+      background: var(--hanko-dim);
+      padding: 1px 6px;
+      border-radius: 3px;
+      letter-spacing: 0.08em;
+    }
+
+    .file-count-mini {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      color: var(--text-muted);
+    }
+
+    .status-indicator {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+
+    .chevron {
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      transition: transform 0.2s ease;
+    }
+
+    .entry-card.is-expanded .chevron {
+      transform: rotate(180deg);
+      color: var(--gold);
+    }
+
+    /* Expanded Body */
+    .entry-body {
+      display: none;
+      padding: 0 22px 20px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .entry-card.is-expanded .entry-body {
+      display: block;
+    }
+
+    .entry-title-row {
+      padding-top: 16px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .entry-title-editorial {
+      font-family: var(--font-serif);
+      font-size: 1.24rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.35;
+    }
+
+    .meta-subrow {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .meta-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .summary-content {
+      color: #DDD7CB;
+      font-size: 0.94rem;
+      line-height: 1.72;
+      margin-bottom: 18px;
+    }
+
+    .summary-content p {
+      margin-bottom: 10px;
+    }
+
+    .summary-content p:last-child {
+      margin-bottom: 0;
+    }
+
+    .summary-content ul, .summary-content ol {
+      margin: 8px 0 12px 20px;
+    }
+
+    .summary-content li {
+      margin-bottom: 5px;
+    }
+
+    .summary-content code {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border-subtle);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #EBD293;
+    }
+
+    .summary-content pre {
+      background: #0A0908;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      margin: 10px 0;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+
+    .summary-content pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--text-primary);
+    }
+
+    .summary-content strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .summary-content h3, .summary-content h4 {
+      font-family: var(--font-serif);
+      color: var(--gold-soft);
+      margin: 14px 0 6px;
+      font-size: 1rem;
+    }
+
+    /* Files & Commands chips */
+    .detail-block {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border-subtle);
+    }
+
+    .detail-label {
+      font-family: var(--font-mono);
+      font-size: 0.69rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--text-muted);
+      margin-bottom: 7px;
+    }
+
+    .chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .file-chip {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--border-subtle);
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+
+    .cmd-chip {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: #A8CBB8;
+      background: rgba(114, 199, 158, 0.06);
+      border: 1px solid rgba(114, 199, 158, 0.18);
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+
+    .card-footer-actions {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .repo-path-text {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      max-width: 440px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .repo-path-text:hover {
+      color: var(--gold-soft);
+    }
+
+    .action-btns {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-ghost:hover {
+      color: var(--text-primary);
+      border-color: var(--border-subtle);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .btn-ghost.danger:hover {
+      color: var(--status-error);
+      border-color: rgba(223, 100, 100, 0.3);
+      background: rgba(223, 100, 100, 0.08);
+    }
+
+    /* Empty State */
+    .empty-state {
+      background: var(--bg-paper);
+      border: 1px solid var(--border-gold);
+      border-radius: 10px;
+      padding: 36px 28px;
+      text-align: center;
+    }
+
+    .empty-state h2 {
+      font-family: var(--font-serif);
+      font-size: 1.35rem;
+      color: var(--gold);
+      margin-bottom: 10px;
+    }
+
+    .empty-state p {
+      color: var(--text-secondary);
+      max-width: 540px;
+      margin: 0 auto 20px;
+      font-size: 0.92rem;
+    }
+
+    .code-snippet {
+      text-align: left;
+      max-width: 660px;
+      margin: 16px auto 22px;
+      background: #0A0908;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 13px 16px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: #E8D29B;
+      overflow-x: auto;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 540px;
+      background: var(--bg-paper);
+      border: 1px solid var(--border-gold);
+      border-radius: 10px;
+      padding: 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+
+    .modal-card h3 {
+      font-family: var(--font-serif);
+      color: var(--gold);
+      font-size: 1.2rem;
+      margin-bottom: 16px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 12px;
+    }
+
+    .form-field label {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+    }
+
+    .form-field input, .form-field select, .form-field textarea {
+      background: var(--bg-ink);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 9px 11px;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      outline: none;
+    }
+
+    .form-field textarea {
+      min-height: 110px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .form-field input:focus, .form-field select:focus, .form-field textarea:focus {
+      border-color: var(--gold-soft);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-gold);
+      color: var(--text-primary);
+      padding: 10px 16px;
+      border-radius: 7px;
+      font-size: 0.83rem;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: all 0.22s ease;
+      z-index: 200;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 680px) {
+      .app-shell { padding: 18px 14px 72px; }
+      .top-header { flex-direction: column; }
+      .form-grid { grid-template-columns: 1fr; }
+      .entry-header { padding: 11px 12px; }
+      .entry-time { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Subtle decorative Kintsugi seam -->
+  <svg class="kintsugi-bg-crack" viewBox="0 0 420 360" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M420 34L352 72L318 118L244 136L195 192L110 218" stroke="#D4AF37" stroke-width="1.2" />
+    <path d="M318 118L340 185L302 246" stroke="#D4AF37" stroke-width="0.9" stroke-opacity="0.7" />
+    <path d="M244 136L212 76L158 54" stroke="#D4AF37" stroke-width="0.7" stroke-opacity="0.5" />
+  </svg>
+
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand-group">
+        <div class="hanko-seal" title="金継ぎ記録 — Kintsugi Log">金継<br>記録</div>
+        <div class="brand-titles">
+          <h1>KINTSUGI LOG</h1>
+          <div class="brand-subtitle">
+            <span>LOCAL AGENT CHRONICLE</span>
+            <span class="jp">金継ぎ禅</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="live-pill" id="livePill">
+          <span class="live-dot" id="liveDot"></span>
+          <span id="liveText">LIVE // 127.0.0.1:4789</span>
+        </div>
+        <button class="btn" id="openSettingsBtn" title="Configure auto-discovered repo folders">⚙ Settings</button>
+        <button class="btn" id="toggleAllBtn" title="Expand or collapse all visible entries">Expand All</button>
+        <button class="btn btn-gold" id="openManualBtn">+ Log Entry</button>
+      </div>
+    </header>
+
+    <div class="stats-strip" id="statsStrip">
+      <div class="stat-item"><strong class="gold-num" id="statTotal">0</strong> total runs</div>
+      <div class="stat-item"><strong id="statToday">0</strong> today</div>
+      <div class="stat-item"><strong id="statRepos">0</strong> repositories</div>
+    </div>
+
+    <section class="controls-panel">
+      <div class="repo-bar-row">
+        <div class="repo-tabs" id="repoTabs"></div>
+        <div class="repo-bar-tools">
+          <button class="btn-mini" id="toggleEmptyReposBtn" style="display:none" title="Toggle repositories with 0 logged runs">Hide Empty</button>
+          <button class="btn-mini" id="rescanBtn" title="Rescan configured local repo folders">↻ Rescan</button>
+        </div>
+      </div>
+
+      <div class="search-filter-row">
+        <div class="search-wrap">
+          <span class="search-icon">⌕</span>
+          <input type="text" id="searchInput" placeholder="Search summaries, files, repos, branches, models..." />
+        </div>
+        <div class="agent-filters" id="agentFilters">
+          <button class="agent-chip active" data-agent="all">All</button>
+          <button class="agent-chip" data-agent="claude"><span class="dot" style="background:var(--agent-claude)"></span>Claude</button>
+          <button class="agent-chip" data-agent="gemini"><span class="dot" style="background:var(--agent-gemini)"></span>Gemini</button>
+          <button class="agent-chip" data-agent="codex"><span class="dot" style="background:var(--agent-codex)"></span>Codex / GPT</button>
+          <button class="agent-chip" data-agent="antigravity"><span class="dot" style="background:var(--agent-antigravity)"></span>Antigravity</button>
+        </div>
+      </div>
+    </section>
+
+    <main id="timelineRoot"></main>
+  </div>
+
+  <!-- Manual Log Modal -->
+  <div class="modal-backdrop" id="manualModal">
+    <div class="modal-card">
+      <h3>Record Entry // 手動記録</h3>
+      <form id="manualForm">
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Repository</label>
+            <input type="text" id="fRepo" placeholder="e.g. my-app" required />
+          </div>
+          <div class="form-field">
+            <label>Branch</label>
+            <input type="text" id="fBranch" placeholder="main" value="main" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Agent</label>
+            <select id="fAgent">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="codex">Codex / ChatGPT</option>
+              <option value="antigravity">Antigravity</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Model (optional)</label>
+            <input type="text" id="fModel" placeholder="e.g. claude-opus-4-6" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label>Title</label>
+          <input type="text" id="fTitle" placeholder="Short summary of work completed" required />
+        </div>
+        <div class="form-field">
+          <label>Summary (supports Markdown bullets &amp; inline code)</label>
+          <textarea id="fSummary" placeholder="- Updated API endpoint&#10;- Added unit tests for retry logic" required></textarea>
+        </div>
+        <input type="hidden" id="fRepoPath" value="" />
+        <div class="form-field">
+          <label>Files Changed (comma separated, optional)</label>
+          <input type="text" id="fFiles" placeholder="src/api.ts, tests/api.test.ts" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="closeModalBtn">Cancel</button>
+          <button type="submit" class="btn btn-gold">Save to Chronicle</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-card">
+      <h3>Dashboard Settings // 設定</h3>
+      <form id="settingsForm">
+        <div class="form-field">
+          <label class="checkbox-row">
+            <input type="checkbox" id="sAutoScan" checked />
+            <span>Auto-discover local repositories on startup &amp; rescan</span>
+          </label>
+        </div>
+
+        <div class="form-field">
+          <label>Repository Root Folders (one path per line)</label>
+          <textarea id="sScanDirs" placeholder="C:\GitHub&#10;D:\WorkRepos" style="min-height:84px; font-family:var(--font-mono); font-size:0.82rem;"></textarea>
+          <div class="dir-status-list" id="sDirStatus"></div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Folder Scan Depth</label>
+            <select id="sScanDepth">
+              <option value="1">1 level (C:\GitHub\repo)</option>
+              <option value="2">2 levels (C:\GitHub\org\repo)</option>
+              <option value="3">3 levels (deep nested)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Detection Filter</label>
+            <label class="checkbox-row" style="height:39px;">
+              <input type="checkbox" id="sOnlyGit" checked />
+              <span>Git repos only (.git)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn" id="closeSettingsBtn">Cancel</button>
+          <button type="submit" class="btn btn-gold">Save &amp; Rescan</button>
+        </div>
+
+        <div class="settings-footnote" id="settingsFootnote">Settings saved locally in %USERPROFILE%\.kintsugi-log\settings.json</div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      entries: [],
+      repos: [],
+      settings: { scanDirs: ['C:\\GitHub'], autoScan: true, scanDepth: 2, onlyGitRepos: true },
+      scanStatus: { dirStatus: [], discoveredCount: 0 },
+      stats: { total: 0, todayCount: 0, repoCount: 0 },
+      selectedRepo: 'all',
+      selectedAgent: 'all',
+      hideEmptyRepos: false,
+      search: '',
+      expandedIds: new Set(),
+      allExpanded: false,
+      freshId: null,
+      initialized: false
+    };
+
+    const AGENT_META = {
+      claude: { label: 'Claude', color: 'var(--agent-claude)' },
+      gemini: { label: 'Gemini', color: 'var(--agent-gemini)' },
+      codex: { label: 'Codex', color: 'var(--agent-codex)' },
+      antigravity: { label: 'Antigravity', color: 'var(--agent-antigravity)' },
+      other: { label: 'Agent', color: 'var(--agent-other)' }
+    };
+
+    const STATUS_COLORS = {
+      success: 'var(--status-success)',
+      partial: 'var(--status-partial)',
+      error: 'var(--status-error)',
+      info: 'var(--gold-soft)'
+    };
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Lightweight, safe Markdown renderer for agent summaries
+    function renderMarkdown(text) {
+      if (!text) return '<p style="color:var(--text-muted)">No detailed summary provided.</p>';
+      let safe = escapeHtml(text);
+
+      // Extract fenced code blocks first so multi-line blocks aren't split by line parser
+      const codeBlocks = [];
+      safe = safe.replace(/```[\w-]*\r?\n([\s\S]*?)```/g, (_, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre><code>${code.trim()}</code></pre>`);
+        return `\n@@CODEBLOCK_${idx}@@\n`;
+      });
+
+      const lines = safe.split(/\r?\n/);
+      let html = '';
+      let inUl = false;
+      let inOl = false;
+
+      function closeLists() {
+        if (inUl) { html += '</ul>'; inUl = false; }
+        if (inOl) { html += '</ol>'; inOl = false; }
+      }
+
+      function formatInline(line) {
+        return line
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      }
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          closeLists();
+          continue;
+        }
+        const cbMatch = line.match(/^@@CODEBLOCK_(\d+)@@$/);
+        if (cbMatch) {
+          closeLists();
+          html += codeBlocks[Number(cbMatch[1])];
+          continue;
+        }
+        const hMatch = line.match(/^#{1,4}\s+(.+)$/);
+        if (hMatch) {
+          closeLists();
+          html += `<h4>${formatInline(hMatch[1])}</h4>`;
+          continue;
+        }
+        const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+        if (ulMatch) {
+          if (inOl) { html += '</ol>'; inOl = false; }
+          if (!inUl) { html += '<ul>'; inUl = true; }
+          html += `<li>${formatInline(ulMatch[1])}</li>`;
+          continue;
+        }
+        const olMatch = line.match(/^\d+\.\s+(.+)$/);
+        if (olMatch) {
+          if (inUl) { html += '</ul>'; inUl = false; }
+          if (!inOl) { html += '<ol>'; inOl = true; }
+          html += `<li>${formatInline(olMatch[1])}</li>`;
+          continue;
+        }
+        closeLists();
+        html += `<p>${formatInline(line)}</p>`;
+      }
+      closeLists();
+      return html;
+    }
+
+    function formatClock(iso) {
+      const d = new Date(iso);
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+
+    function formatFullDateTime(iso) {
+      const d = new Date(iso);
+      return d.toLocaleString([], {
+        year: 'numeric', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      });
+    }
+
+    function formatRelative(iso) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+      if (diffSec < 60) return 'just now';
+      if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+      if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+      return `${Math.floor(diffSec / 86400)}d ago`;
+    }
+
+    function getDateGroupLabel(iso) {
+      const d = new Date(iso);
+      const now = new Date();
+      const dKey = d.toDateString();
+      if (dKey === now.toDateString()) return 'TODAY // 今日';
+      const yest = new Date(now);
+      yest.setDate(now.getDate() - 1);
+      if (dKey === yest.toDateString()) return 'YESTERDAY // 昨日';
+      return d.toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase();
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function getFilteredEntries() {
+      const q = state.search.trim().toLowerCase();
+      return state.entries.filter((e) => {
+        if (state.selectedRepo !== 'all' && String(e.repo || '').toLowerCase() !== state.selectedRepo.toLowerCase()) return false;
+        if (state.selectedAgent !== 'all' && e.agent !== state.selectedAgent) return false;
+        if (q) {
+          const hay = [
+            e.repo, e.branch, e.agent, e.model, e.title, e.summary,
+            ...(e.filesChanged || []), ...(e.commands || []), ...(e.tags || [])
+          ].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderStats() {
+      document.getElementById('statTotal').textContent = state.stats.total || state.entries.length;
+      document.getElementById('statToday').textContent = state.stats.todayCount || 0;
+      document.getElementById('statRepos').textContent = state.repos.length;
+    }
+
+    function renderRepoTabs() {
+      const container = document.getElementById('repoTabs');
+      const toggleEmptyBtn = document.getElementById('toggleEmptyReposBtn');
+      const emptyCount = state.repos.filter((r) => r.count === 0).length;
+
+      if (emptyCount > 0) {
+        toggleEmptyBtn.style.display = 'inline-flex';
+        toggleEmptyBtn.classList.toggle('active', state.hideEmptyRepos);
+        toggleEmptyBtn.textContent = state.hideEmptyRepos ? `Show Empty (${emptyCount})` : `Hide Empty (${emptyCount})`;
+      } else {
+        toggleEmptyBtn.style.display = 'none';
+      }
+
+      const allActive = state.selectedRepo === 'all' ? 'active' : '';
+      let html = `<button class="repo-pill ${allActive}" data-repo="all">All Repos <span class="count">${state.entries.length}</span></button>`;
+
+      for (const r of state.repos) {
+        if (state.hideEmptyRepos && r.count === 0 && state.selectedRepo.toLowerCase() !== r.name.toLowerCase()) {
+          continue;
+        }
+        const active = state.selectedRepo.toLowerCase() === r.name.toLowerCase() ? 'active' : '';
+        const emptyCls = r.count === 0 ? 'is-empty' : '';
+        const titleTip = r.repoPath
+          ? `${r.repoPath}${r.branch ? ' (' + r.branch + ')' : ''}`
+          : r.name;
+        html += `<button class="repo-pill ${active} ${emptyCls}" data-repo="${escapeHtml(r.name)}" title="${escapeHtml(titleTip)}">${escapeHtml(r.name)} <span class="count">${r.count}</span></button>`;
+      }
+      container.innerHTML = html;
+
+      container.querySelectorAll('.repo-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedRepo = btn.dataset.repo;
+          const visible = getFilteredEntries();
+          if (visible.length && !state.allExpanded) {
+            state.expandedIds = new Set([visible[0].id]);
+          }
+          renderAll();
+        });
+      });
+    }
+
+    function renderTimeline() {
+      const root = document.getElementById('timelineRoot');
+      const filtered = getFilteredEntries();
+
+      if (state.entries.length === 0) {
+        root.innerHTML = `
+          <div class="empty-state">
+            <h2>Awaiting First Chronicle // 記録待機中</h2>
+            <p>Your local Kintsugi dashboard is live and listening. Any coding agent (Claude, Gemini, Codex, Antigravity) can now log summaries from any repo automatically.</p>
+            <div class="code-snippet">klog --agent claude --title "Wired up Kintsugi Log" --summary "- Verified local dashboard connection&#10;- Ready to track multi-agent sessions"</div>
+            <button class="btn btn-gold" id="sendSampleBtn">Send Sample Agent Run</button>
+          </div>
+        `;
+        const sampleBtn = document.getElementById('sendSampleBtn');
+        if (sampleBtn) sampleBtn.addEventListener('click', sendSampleEntry);
+        return;
+      }
+
+      if (filtered.length === 0) {
+        const selectedRepoObj = state.selectedRepo !== 'all'
+          ? state.repos.find((r) => r.name.toLowerCase() === state.selectedRepo.toLowerCase())
+          : null;
+
+        if (selectedRepoObj && selectedRepoObj.count === 0 && !state.search.trim() && state.selectedAgent === 'all') {
+          const sampleCmd = `klog --agent claude --title "Completed task in ${selectedRepoObj.name}" --summary "- Summary of work done"`;
+          root.innerHTML = `
+            <div class="empty-state">
+              <h2>${escapeHtml(selectedRepoObj.name)} // 未記録</h2>
+              <p>Discovered locally${selectedRepoObj.branch ? ` on branch <code>${escapeHtml(selectedRepoObj.branch)}</code>` : ''} — no agent runs logged yet.${selectedRepoObj.repoPath ? `<br><span style="font-family:var(--font-mono);font-size:0.78rem;color:var(--text-muted)">${escapeHtml(selectedRepoObj.repoPath)}</span>` : ''}</p>
+              <div class="code-snippet">${escapeHtml(sampleCmd)}</div>
+              <button class="btn btn-gold" id="logForDiscoveredBtn">+ Log First Entry for ${escapeHtml(selectedRepoObj.name)}</button>
+            </div>
+          `;
+          const logBtn = document.getElementById('logForDiscoveredBtn');
+          if (logBtn) logBtn.addEventListener('click', () => openManualModalForRepo(selectedRepoObj));
+          return;
+        }
+
+        root.innerHTML = `
+          <div class="empty-state">
+            <h2>No Matching Entries</h2>
+            <p>Try clearing your search query or switching repository/agent filters.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const newestId = filtered[0].id;
+      let html = '<div class="timeline-container">';
+      let currentGroup = '';
+
+      for (const entry of filtered) {
+        const group = getDateGroupLabel(entry.timestamp);
+        if (group !== currentGroup) {
+          currentGroup = group;
+          html += `<div class="date-divider"><span>${escapeHtml(group)}</span><span class="line"></span></div>`;
+        }
+
+        const isExpanded = state.allExpanded || state.expandedIds.has(entry.id);
+        const isLatest = entry.id === newestId;
+        const isFresh = entry.id === state.freshId;
+        const agentInfo = AGENT_META[entry.agent] || AGENT_META.other;
+        const statusColor = STATUS_COLORS[entry.status] || STATUS_COLORS.success;
+        const filesCount = (entry.filesChanged || []).length;
+
+        html += `
+          <article class="entry-card ${isExpanded ? 'is-expanded' : ''} ${isLatest ? 'is-latest' : ''} ${isFresh ? 'just-arrived' : ''}" data-id="${escapeHtml(entry.id)}">
+            <div class="entry-node"></div>
+            <div class="entry-header" data-toggle="${escapeHtml(entry.id)}">
+              <div class="entry-header-left">
+                <span class="entry-time" title="${escapeHtml(formatFullDateTime(entry.timestamp))}">${escapeHtml(formatClock(entry.timestamp))}</span>
+                <span class="repo-badge" title="${escapeHtml(entry.repo)}">${escapeHtml(entry.repo)}</span>
+                <span class="agent-pill" style="color:${agentInfo.color}; border-color: color-mix(in srgb, ${agentInfo.color} 32%, transparent);">
+                  <span class="dot" style="background:${agentInfo.color}"></span>
+                  ${escapeHtml(agentInfo.label)}
+                </span>
+                <span class="collapsed-title">${escapeHtml(entry.title)}</span>
+              </div>
+              <div class="entry-header-right">
+                ${isLatest ? '<span class="latest-seal">最新</span>' : ''}
+                ${filesCount ? `<span class="file-count-mini">${filesCount} file${filesCount === 1 ? '' : 's'}</span>` : ''}
+                <span class="status-indicator" style="background:${statusColor}" title="Status: ${escapeHtml(entry.status)}"></span>
+                <span class="chevron">▾</span>
+              </div>
+            </div>
+
+            <div class="entry-body">
+              <div class="entry-title-row">
+                <h2 class="entry-title-editorial">${escapeHtml(entry.title)}</h2>
+              </div>
+
+              <div class="meta-subrow">
+                <span class="meta-tag">${escapeHtml(formatFullDateTime(entry.timestamp))} (${escapeHtml(formatRelative(entry.timestamp))})</span>
+                ${entry.model ? `<span class="meta-tag">• model: <span style="color:var(--text-secondary)">${escapeHtml(entry.model)}</span></span>` : ''}
+                ${entry.branch ? `<span class="meta-tag">• branch: <span style="color:var(--gold-soft)">${escapeHtml(entry.branch)}</span></span>` : ''}
+                ${entry.durationSec != null ? `<span class="meta-tag">• ${entry.durationSec}s</span>` : ''}
+              </div>
+
+              <div class="summary-content">${renderMarkdown(entry.summary)}</div>
+
+              ${filesCount ? `
+                <div class="detail-block">
+                  <div class="detail-label">Files Touched (${filesCount})</div>
+                  <div class="chip-list">
+                    ${entry.filesChanged.map((f) => `<span class="file-chip">${escapeHtml(f)}</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+
+              ${(entry.commands || []).length ? `
+                <div class="detail-block">
+                  <div class="detail-label">Commands Executed</div>
+                  <div class="chip-list">
+                    ${entry.commands.map((c) => `<span class="cmd-chip">$ ${escapeHtml(c)}</span>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="card-footer-actions">
+                <span class="repo-path-text" data-copy-path="${escapeHtml(entry.repoPath || entry.repo)}" title="Click to copy path">
+                  ${escapeHtml(entry.repoPath || entry.repo)}
+                </span>
+                <div class="action-btns">
+                  <button class="btn-ghost" data-copy-summary="${escapeHtml(entry.id)}">Copy Summary</button>
+                  <button class="btn-ghost danger" data-delete-id="${escapeHtml(entry.id)}">Delete</button>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }
+
+      html += '</div>';
+      root.innerHTML = html;
+
+      // Wire events
+      root.querySelectorAll('[data-toggle]').forEach((hdr) => {
+        hdr.addEventListener('click', () => {
+          const id = hdr.dataset.toggle;
+          if (state.allExpanded) {
+            state.allExpanded = false;
+            document.getElementById('toggleAllBtn').textContent = 'Expand All';
+            state.expandedIds = new Set(filtered.map((e) => e.id));
+            state.expandedIds.delete(id);
+          } else if (state.expandedIds.has(id)) {
+            state.expandedIds.delete(id);
+          } else {
+            state.expandedIds.add(id);
+          }
+          state.freshId = null;
+          renderTimeline();
+        });
+      });
+
+      root.querySelectorAll('[data-copy-path]').forEach((el) => {
+        el.addEventListener('click', () => {
+          navigator.clipboard.writeText(el.dataset.copyPath);
+          showToast('Copied path to clipboard');
+        });
+      });
+
+      root.querySelectorAll('[data-copy-summary]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const entry = state.entries.find((e) => e.id === btn.dataset.copySummary);
+          if (!entry) return;
+          const text = `# ${entry.title}\nRepo: ${entry.repo} (${entry.branch || 'no branch'})\nAgent: ${entry.agent} ${entry.model || ''}\n\n${entry.summary}`;
+          navigator.clipboard.writeText(text);
+          showToast('Copied summary to clipboard');
+        });
+      });
+
+      root.querySelectorAll('[data-delete-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.deleteId;
+          if (!confirm('Remove this entry from your local chronicle?')) return;
+          try {
+            const response = await fetch(`/api/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            if (!response.ok) throw Error((await response.json()).error || 'Could not remove entry');
+          } catch (error) {
+            showToast(error.message);
+            return;
+          }
+          state.entries = state.entries.filter((e) => e.id !== id);
+          state.expandedIds.delete(id);
+          await fetchAll(false);
+          showToast('Entry removed');
+        });
+      });
+    }
+
+    function renderAll() {
+      renderStats();
+      renderRepoTabs();
+      renderTimeline();
+    }
+
+    async function fetchAll(resetExpand = false) {
+      try {
+        const res = await fetch('/api/entries');
+        const data = await res.json();
+        state.entries = data.entries || [];
+        state.repos = data.repos || [];
+        if (data.settings) state.settings = data.settings;
+        if (data.scanStatus) state.scanStatus = data.scanStatus;
+        state.stats = data.stats || { total: state.entries.length, todayCount: 0, repoCount: state.repos.length };
+
+        if (!state.initialized || resetExpand) {
+          state.initialized = true;
+          if (state.entries.length > 0) {
+            state.expandedIds = new Set([state.entries[0].id]);
+          }
+        }
+        renderAll();
+      } catch (err) {
+        console.error('Failed to load entries', err);
+      }
+    }
+
+    function connectSSE() {
+      const dot = document.getElementById('liveDot');
+      const text = document.getElementById('liveText');
+      const es = new EventSource('/api/events');
+
+      es.addEventListener('connected', () => {
+        dot.classList.remove('offline');
+        text.textContent = 'LIVE // 127.0.0.1:4789';
+      });
+
+      es.addEventListener('new_entry', (ev) => {
+        try {
+          const entry = JSON.parse(ev.data);
+          // Collapse previous newest & expand incoming entry automatically
+          state.freshId = entry.id;
+          state.allExpanded = false;
+          document.getElementById('toggleAllBtn').textContent = 'Expand All';
+          state.expandedIds = new Set([entry.id]);
+          fetchAll(false);
+          showToast(`New run logged: ${entry.repo} (${entry.agent})`);
+        } catch (_) {
+          fetchAll(false);
+        }
+      });
+
+      es.addEventListener('sync', () => fetchAll(false));
+      es.addEventListener('deleted_entry', () => fetchAll(false));
+      es.addEventListener('updated_entry', () => fetchAll(false));
+
+      es.onerror = () => {
+        dot.classList.add('offline');
+        text.textContent = 'RECONNECTING...';
+      };
+    }
+
+    async function sendSampleEntry() {
+      await fetch('/api/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repo: 'demo-workspace',
+          repoPath: 'C:\\Dev\\demo-workspace',
+          branch: 'main',
+          agent: 'claude',
+          model: 'claude-opus',
+          title: 'Initialised Kintsugi local agent chronicle',
+          summary: '- Verified real-time SSE feed from local daemon on `127.0.0.1:4789`\n- Confirmed auto-expand on newest run and auto-collapse on historical entries\n- Ready to receive logs from **Claude**, **Gemini**, **Codex**, and **Antigravity**',
+          filesChanged: ['server.js', 'public/index.html', 'bin/klog.js'],
+          commands: ['klog --agent claude --title "Test"'],
+          status: 'success',
+          durationSec: 12
+        })
+      });
+    }
+
+    // Controls wiring
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderTimeline();
+    });
+
+    document.querySelectorAll('#agentFilters .agent-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#agentFilters .agent-chip').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.selectedAgent = btn.dataset.agent;
+        renderTimeline();
+      });
+    });
+
+    document.getElementById('toggleAllBtn').addEventListener('click', () => {
+      state.allExpanded = !state.allExpanded;
+      document.getElementById('toggleAllBtn').textContent = state.allExpanded ? 'Collapse All' : 'Expand All';
+      if (!state.allExpanded && state.entries.length) {
+        state.expandedIds = new Set([state.entries[0].id]);
+      }
+      renderTimeline();
+    });
+
+    // Manual Log Modal
+    const modal = document.getElementById('manualModal');
+    function openManualModalForRepo(repoObj) {
+      if (repoObj) {
+        document.getElementById('fRepo').value = repoObj.name || '';
+        document.getElementById('fBranch').value = repoObj.branch || 'main';
+        document.getElementById('fRepoPath').value = repoObj.repoPath || '';
+      } else if (state.selectedRepo !== 'all') {
+        const found = state.repos.find((r) => r.name.toLowerCase() === state.selectedRepo.toLowerCase());
+        document.getElementById('fRepo').value = found ? found.name : state.selectedRepo;
+        document.getElementById('fBranch').value = (found && found.branch) ? found.branch : 'main';
+        document.getElementById('fRepoPath').value = (found && found.repoPath) ? found.repoPath : '';
+      } else {
+        document.getElementById('fRepoPath').value = '';
+      }
+      modal.classList.add('open');
+      document.getElementById('fTitle').focus();
+    }
+
+    document.getElementById('openManualBtn').addEventListener('click', () => openManualModalForRepo(null));
+    document.getElementById('closeModalBtn').addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+    document.getElementById('manualForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        repo: document.getElementById('fRepo').value.trim(),
+        repoPath: document.getElementById('fRepoPath').value.trim(),
+        branch: document.getElementById('fBranch').value.trim(),
+        agent: document.getElementById('fAgent').value,
+        model: document.getElementById('fModel').value.trim(),
+        title: document.getElementById('fTitle').value.trim(),
+        summary: document.getElementById('fSummary').value.trim(),
+        filesChanged: document.getElementById('fFiles').value.split(',').map((s) => s.trim()).filter(Boolean),
+        status: 'success',
+        source: 'manual-ui'
+      };
+      const res = await fetch('/api/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        document.getElementById('manualForm').reset();
+        document.getElementById('fRepoPath').value = '';
+        modal.classList.remove('open');
+      }
+    });
+
+    // Repo bar controls: Hide Empty & Rescan
+    document.getElementById('toggleEmptyReposBtn').addEventListener('click', () => {
+      state.hideEmptyRepos = !state.hideEmptyRepos;
+      renderRepoTabs();
+    });
+
+    document.getElementById('rescanBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('rescanBtn');
+      btn.textContent = '↻ Scanning...';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/repos/rescan', { method: 'POST' });
+        const data = await res.json();
+        if (data.ok) {
+          state.repos = data.repos || state.repos;
+          state.scanStatus = data.scanStatus || state.scanStatus;
+          state.stats = data.stats || state.stats;
+          renderAll();
+          const found = (data.scanStatus && data.scanStatus.discoveredCount) || 0;
+          showToast(`Rescan complete — ${found} local repo${found === 1 ? '' : 's'} detected`);
+        }
+      } catch (_) {
+        showToast('Rescan failed — check server connection');
+      } finally {
+        btn.textContent = '↻ Rescan';
+        btn.disabled = false;
+      }
+    });
+
+    // Settings Modal
+    const settingsModal = document.getElementById('settingsModal');
+
+    function renderDirStatusList(dirStatus) {
+      const container = document.getElementById('sDirStatus');
+      if (!dirStatus || !dirStatus.length) {
+        container.innerHTML = '';
+        return;
+      }
+      container.innerHTML = dirStatus.map((d) => `
+        <div class="dir-status-item ${d.exists ? 'ok' : 'missing'}">
+          <span>${d.exists ? '✓' : '✕'} ${escapeHtml(d.path)}</span>
+          <span>${d.exists ? `${d.foundCount} repo${d.foundCount === 1 ? '' : 's'}` : 'Folder not found'}</span>
+        </div>
+      `).join('');
+    }
+
+    async function openSettingsModal() {
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        if (data.settings) {
+          state.settings = data.settings;
+          state.scanStatus = data.scanStatus || state.scanStatus;
+          if (data.settingsFile) {
+            document.getElementById('settingsFootnote').textContent = `Saved locally at ${data.settingsFile}`;
+          }
+        }
+      } catch (_) {}
+
+      document.getElementById('sAutoScan').checked = Boolean(state.settings.autoScan);
+      document.getElementById('sScanDirs').value = (state.settings.scanDirs || []).join('\n');
+      document.getElementById('sScanDepth').value = String(state.settings.scanDepth || 2);
+      document.getElementById('sOnlyGit').checked = Boolean(state.settings.onlyGitRepos);
+      renderDirStatusList(state.scanStatus.dirStatus);
+      settingsModal.classList.add('open');
+    }
+
+    document.getElementById('openSettingsBtn').addEventListener('click', openSettingsModal);
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => settingsModal.classList.remove('open'));
+    settingsModal.addEventListener('click', (e) => { if (e.target === settingsModal) settingsModal.classList.remove('open'); });
+
+    document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const scanDirs = document.getElementById('sScanDirs').value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const payload = {
+        autoScan: document.getElementById('sAutoScan').checked,
+        scanDirs,
+        scanDepth: Number(document.getElementById('sScanDepth').value),
+        onlyGitRepos: document.getElementById('sOnlyGit').checked
+      };
+
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) {
+        state.settings = data.settings;
+        state.scanStatus = data.scanStatus;
+        renderDirStatusList(data.scanStatus.dirStatus);
+        await fetchAll(false);
+        settingsModal.classList.remove('open');
+        const found = (data.scanStatus && data.scanStatus.discoveredCount) || 0;
+        showToast(`Settings saved — ${found} local repo${found === 1 ? '' : 's'} discovered`);
+      } else {
+        showToast(data.error || 'Failed to save settings');
+      }
+    });
+
+    // Boot
+    fetchAll(true);
+    connectSSE();
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 # Kintsugi product specification
 
 **Agreed direction · 12 December 2026**  
-Kintsugi is a local, single-user Windows application for managing coding agents. Kin is the selected interface. The [offline prototype](../design/concepts/index.html) models these decisions with fictional data. The [walkthrough](../design/README.md) identifies simulated actions and gaps. Desktop development starts with [milestone 0](roadmap.md).
+Kintsugi is a local, single-user Windows application for managing coding agents. Kin is the selected interface. The [offline prototype](../design/concepts/index.html) models these decisions with fictional data. The [walkthrough](../design/README.md) identifies simulated actions and gaps. See the [early Windows build](../README.md) for implemented features and the [roadmap](roadmap.md) for remaining acceptance criteria.
 
 ## What belongs where
 
@@ -42,7 +42,7 @@ Use the black, charcoal and gold Kin palette. Violet, mint and blue identify rol
 A pane is a place in the layout. A session owns its process or provider thread, environment, draft, transcript and inbox. A role supplies job instructions and proposed access. No role or message confers OS permissions.
 
 - Default team is Antigravity above Codex implementation and Codex review. Allow repeated providers. Offer installed Codex, Antigravity, Claude Code, Gemini CLI, PowerShell and custom commands through capability checks. A provider name in a mock menu makes no promise of structured integration.
-- Support rename, role selection, swap or move, park and reattach, explicitly stop and replace, and resume where supported. Parking keeps a process alive while the host runs. Closing the app must explain what will stop. Separate background survival after host exit remains an engineering decision.
+- Support rename, role selection, swap or move, park and reattach, explicitly stop and replace, and resume where supported. Parking keeps a process alive while the host runs. Closing the app must explain what will stop. Closing the window can leave the host running in the system tray. Explicit quit ends all sessions.
 - Presets include Development, Code review and Debugging. Save named layouts and role configurations per project. Restore proportions and mappings without starting agents. Preview commands, variables, paths and access before launch. Never save secrets in presets.
 - Manual delivery is the default. Address a specific session, preview the text and exact files, confirm once, record delivery and allow a threaded reply. Never inject text into a terminal or start a paid turn just because mail arrived. Unsupported providers get an explicit manual handover. Preserve the original recipient through swaps. If a session stops, require deliberate retargeting.
 - Collaborative messaging within explicitly delegated limits is a later option. Autonomous loops, implicit broadcasts and automatic merging are outside the first release.
@@ -75,7 +75,7 @@ Show issue number, source, open or closed state, current local worker and GitHub
 
 Show repository knowledge, project working memory and personal settings separately. Let users author, edit, pin and attribute notes. Pinning affects display order. Briefings include only selected notes. Show the source revision, selected issue text, attachments, role and restrictions in the final preview. Warn about conflicting claims and stale inputs. Keep unrelated chat and private files out.
 
-Use Kintsugi Log as the optional Activity source. Include per-project filters, agent filters, last successful sync, offline state and recovery. Existing CLI and MCP clients can still log with Workspace closed. Avoid duplicate summaries.
+Workspace manages its local Kintsugi Log by default and can reuse an existing service. Run in system tray and Start with Windows are independent preferences. Login opens the dashboard or starts hidden according to tray mode and never launches agent sessions. Include per-project filters, agent filters, last successful sync, offline state and recovery. Existing CLI and MCP clients can still log with Workspace closed. Avoid duplicate summaries.
 
 ## Review snapshot
 

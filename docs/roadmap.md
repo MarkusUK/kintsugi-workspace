@@ -1,6 +1,6 @@
 # Roadmap and acceptance checks
 
-The [Kin walkthrough](../design/README.md) is a design baseline. Its fixtures do not satisfy the live acceptance checks. Complete one milestone at a time. No desktop implementation milestones have started.
+The [Kin walkthrough](../design/README.md) is a design baseline. Its fixtures do not satisfy the live acceptance checks. The [early Windows build](../README.md) implements parts of several milestones. Smoke checks do not establish the benchmark or production acceptance criteria.
 
 ## 0 · Measure the problem
 

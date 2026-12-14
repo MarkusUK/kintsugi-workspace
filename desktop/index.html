@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Kintsugi</title>
+<link rel="stylesheet" href="../design/concepts/style.css">
+<link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="desktop.css">
+<script defer src="../design/concepts/art.js"></script>
+<script defer src="../node_modules/marked/lib/marked.umd.js"></script>
+<script defer src="../node_modules/dompurify/dist/purify.min.js"></script>
+<script defer src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script defer src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script defer src="icons.js"></script>
+<script defer src="dashboard.js"></script>
+<script defer src="projects.js"></script>
+<script defer src="board.js"></script>
+<script defer src="issues.js"></script>
+<script defer src="memory.js"></script>
+<script defer src="messages.js"></script>
+<script defer src="terminal.js"></script>
+</head>
+<body class="v1">
+<div id="shell"><aside></aside><main><p class="empty">Connecting to Kintsugi Log…</p></main>
+<section id="workspace" hidden></section></div>
+<dialog aria-labelledby="dialog-title"></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

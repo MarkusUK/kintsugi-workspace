@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "kintsugi-log",
+            "type": "command",
+            "command": "kintsugi-hook --source gemini",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

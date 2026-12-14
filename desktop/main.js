@@ -1,0 +1,405 @@
+'use strict'
+const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nativeImage } = require('electron')
+const path = require('node:path')
+const fs = require('node:fs')
+const { pathToFileURL } = require('node:url')
+const { LogClient } = require('./log-client')
+const {branch,local} = require('./branch')
+const github = require('./github')
+const page = path.join(__dirname, 'index.html')
+const localURL = pathToFileURL(page).href
+const { providers, shellOptions } = require('./providers')
+const {connectSession} = require('../log/workspace')
+const {notify,uuid} = require('./queue')
+const {randomUUID} = require('node:crypto')
+const commands = providers()
+const workspaces = new Map()
+const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
+const { preferences, trayIcon } = require('./background')
+let window, tray, background, quitting = false
+let ready = false, recovering = false, recovery = '', shuttingDown = false
+let firstShow = true
+let trayError = ''
+let initial = launchOptions(process.argv, process.cwd())
+
+function launchOptions(argv, cwd) {
+  const idx = argv.indexOf('open')
+  const directory = argv[idx + 1]
+  return idx < 0 ? null : {
+    path: path.resolve(cwd, !directory || directory.startsWith('--') ? '.' : directory),
+    fullscreen: argv.includes('--fullscreen')
+  }
+}
+
+function send(event, data) {
+  if (window && !window.isDestroyed()) window.webContents.send(event, data)
+}
+const log = new LogClient(() => send('log:changed'))
+function trusted(event) {
+  return event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+    event.senderFrame.url.split('#')[0] === localURL
+}
+function handle(name, callback) {
+  ipcMain.handle(name, (event, ...args) => {
+    if (!trusted(event)) throw Error('Invalid window')
+    return callback(...args)
+  })
+}
+function confirm(message, detail, accept) {
+  return dialog.showMessageBoxSync(window, {
+    type: 'question', message, detail, buttons: ['Cancel', accept], defaultId: 0, cancelId: 0
+  }) === 1
+}
+
+const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+function workspaceDirectory(folder) {
+  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw Error('Choose a directory.')
+  const cwd = fs.realpathSync(folder)
+  if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a directory.')
+  return cwd
+}
+const pending = new Map()
+ipcMain.on('workspace:response', (event, key, result, error) => {
+  if (trusted(event)) pending.get(key)?.finish(result, error)
+})
+function relay(workspace, id, term, name, args) {
+  if (!term || workspaces.get(workspace)?.terminals.get(id) !== term) throw Error('Session closed')
+  if (pending.size >= 64) throw Error('Too many simultaneous Kin requests')
+  return new Promise((resolve,reject) => {
+    const key = randomUUID()
+    function finish(result,error) {
+      clearTimeout(timer)
+      pending.delete(key)
+      if (error) reject(Error(error))
+      else resolve(result)
+    }
+    const timer = setTimeout(() => finish(null,'Kin timed out. Check your inbox before retrying.'),50000)
+    pending.set(key, {term,finish})
+    send('workspace:request', {key,workspace,id,name,args})
+  })
+}
+function disconnect(term) {
+  term.connection?.close()
+  for (const request of pending.values()) if (request.term === term) request.finish(null,'Session closed')
+}
+function spawnPane({workspace, cwd, terminals, connected}, id, command) {
+  const provider = commands.get(command)
+  let term
+  const connection = connected && ['codex','claude'].includes(provider.command) ?
+    connectSession((name,args) => relay(workspace,id,term,name,args)) : null
+  try {
+    const {args,env} = shellOptions(provider, process.env, connection?.key)
+    term = require('node-pty').spawn(shell, args, {
+      cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+    })
+    term.connection = connection
+    if (provider.command==='codex') {
+      term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
+    }
+  } catch (error) {
+    connection?.close()
+    throw error
+  }
+  term.directory = cwd
+  terminals.set(id, term)
+  let queue = '', timer
+  function flush() {
+    timer = null
+    if (terminals.get(id) === term && queue) send('pty:data', { workspace, id, data: queue })
+    queue = ''
+  }
+  term.onData(chunk => {
+    if (terminals.get(id) !== term) return
+    queue += chunk
+    if (!timer) timer = setTimeout(flush, 12)
+  })
+  term.onExit(({ exitCode }) => {
+    clearTimeout(timer)
+    if (terminals.get(id) !== term) return
+    flush()
+    disconnect(term)
+    terminals.delete(id)
+    send('pty:exit', { workspace, id, exitCode })
+  })
+}
+function stopWorkspace({workspace, terminals}) {
+  workspaces.delete(workspace)
+  for (const [id, term] of terminals) {
+    terminals.delete(id)
+    disconnect(term)
+    try { term.kill() } catch {}
+  }
+}
+function restoreWindow() {
+  if (!window || window.isDestroyed()) return
+  if (firstShow) {
+    firstShow = false
+    window.maximize()
+  }
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+function enableTray() {
+  if (tray) return
+  const icon = new Tray(trayIcon(nativeImage))
+  try {
+    icon.setToolTip('Kintsugi Workspace')
+    icon.setContextMenu(Menu.buildFromTemplate([
+      {label:'Open Kintsugi Workspace', click:restoreWindow},
+      {type:'separator'},
+      {label:'Quit Kintsugi', click:() => app.quit()}
+    ]))
+    icon.on('click', restoreWindow)
+    tray = icon
+    trayError = ''
+  } catch (error) {
+    icon.destroy()
+    throw error
+  }
+}
+
+function disableTray() {
+  tray?.destroy()
+  tray = null
+}
+
+function backgroundSettings() {
+  return {...background.state(), runInTray:!!tray, trayError}
+}
+
+function stopAll() {
+  for (const w of workspaces.values()) stopWorkspace(w)
+}
+function onClose(event) {
+  if (shuttingDown) return
+  if (!quitting && tray) {
+    event.preventDefault()
+    if (running() && !confirm('Keep sessions running in the tray?',
+      running() + ' running sessions across all workspaces, including parked shells, can still change files. Open Kin from its tray icon or use Quit Kintsugi to stop them.',
+      'Keep running')) return
+    window.hide()
+    return
+  }
+  if (running()) {
+    if (!window.isVisible()) restoreWindow()
+    if (!confirm('End running shells and exit?', running() + ' running terminal sessions across all workspaces will be stopped.', 'Stop and exit')) {
+      event.preventDefault()
+      quitting = false
+      return
+    }
+  }
+  quitting = true
+  stopAll()
+  log.close()
+  disableTray()
+}
+
+function openWindow() {
+  Menu.setApplicationMenu(null)
+  background = preferences(app)
+  if (background.state().runInTray) {
+    try { enableTray() }
+    catch { trayError = 'The tray icon is unavailable. Closing the window will quit Kin.' }
+  }
+  const hidden = !!tray && process.argv.includes('kin-login') && !initial
+  window = new BrowserWindow({
+    title: 'Kintsugi', show: false, width: 1460, height: 950, minWidth: 860, minHeight: 600,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#1b1916', symbolColor: '#f4efe6', height: 38 },
+    backgroundColor: '#121211', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+  })
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', event => event.preventDefault())
+  window.on('query-session-end', () => { shuttingDown = true })
+  window.on('session-end', () => { shuttingDown = true; stopAll(); log.close() })
+  window.webContents.on('render-process-gone', () => {
+    ready = false
+    stopAll()
+    if (quitting || shuttingDown) return
+    if (recovering) return app.quit()
+    recovering = true
+    recovery = 'Kin restarted after a display failure. Running terminals were stopped.'
+    window.setFullScreen(false)
+    window.loadFile(page).catch(() => app.quit())
+  })
+  window.on('close', onClose)
+  window.on('enter-full-screen', () => send('fullscreen:changed', true))
+  window.on('leave-full-screen', () => send('fullscreen:changed', false))
+  window.on('show', () => send('log:changed'))
+  if (!hidden) window.once('ready-to-show', restoreWindow)
+  window.loadFile(page)
+}
+
+handle('initial', () => {
+  const launch = initial
+  initial = null
+  ready = true
+  recovering = false
+  const notice = recovery
+  recovery = ''
+  return { launch, notice, version:app.getVersion(), commands:[...commands.keys()], background:backgroundSettings() }
+})
+handle('background:change', (key, value) => {
+  if (typeof value !== 'boolean') throw Error('Invalid background preference.')
+  if (key === 'startWithWindows') background.setStartup(value)
+  else if (key === 'runInTray') {
+    const hadTray = !!tray
+    if (value) enableTray()
+    try { background.saveTray(value) }
+    catch (error) {
+      if (!hadTray) disableTray()
+      throw error
+    }
+    if (!value) disableTray()
+  } else throw Error('Unknown background setting.')
+  return backgroundSettings()
+})
+handle('app:quit', () => { setImmediate(() => app.quit()) })
+handle('log:list', () => log.snapshot())
+handle('issues:origin', github.projectOrigin)
+handle('project:github', async folder => {
+  const slug = await github.projectOrigin(folder)
+  if (!slug) throw Error('No GitHub origin found for this project.')
+  await require('electron').shell.openExternal('https://github.com/' + slug)
+})
+handle('issues:list', (repo, state, page) => github.publicIssues(repo,state,page,github.requestIssues))
+handle('issues:web', (repo, number) => {
+  const url = github.issueURL(repo,number)
+  if (confirm('Open GitHub in your browser?', url, 'Open GitHub')) return require('electron').shell.openExternal(url)
+})
+handle('log:change', (op, data) => log.change(op, data))
+ipcMain.on('pty:directory', (event, workspace, id, directory) => {
+  if (!trusted(event) || !local(directory)) return
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (term) term.directory = path.normalize(directory)
+})
+handle('inbox:arm', (workspace, id, thread) => {
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (!term?.connection || !term.home) throw Error('Connect a Codex session first.')
+  if (typeof thread !== 'string' || (thread && !uuid.test(thread))) throw Error('Enter the session UUID shown by Codex /status.')
+  term.thread = thread
+})
+handle('inbox:notify', async (workspace,id) => {
+  const term = workspaces.get(workspace)?.terminals.get(id)
+  if (!term?.thread) return ''
+  const thread = term.thread
+  term.thread = ''
+  try {
+    await notify(thread,term.home)
+    return 'Inbox prompt queued with Codex'
+  } catch {
+    return 'Could not confirm Codex prompt. Check the inbox manually.'
+  }
+})
+handle('usage', async workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) return []
+  const accounts = new Map()
+  return Promise.all([...w.terminals].map(async ([id,term]) => {
+    const home = term.home
+    if (!home) return {id}
+    if (!accounts.has(home)) accounts.set(home,require('./usage').usage(home).catch(()=>null))
+    return {id,limit:await accounts.get(home)}
+  }))
+})
+handle('branches', async workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) return []
+  const lookups = new Map()
+  return Promise.all([...w.terminals].map(async ([id,term]) => {
+    const dir = term.directory
+    if (!lookups.has(dir)) lookups.set(dir, branch(dir))
+    return {id,dir,branch:await lookups.get(dir)}
+  }))
+})
+handle('resolveFolder', workspaceDirectory)
+handle('folder', async () => {
+  const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+  return result.filePaths[0]
+})
+handle('paste', () => clipboard.readText() || (clipboard.availableFormats().some(f=>f.startsWith('image/')||f.startsWith('video/')) ? null : ''))
+handle('copy', text => {
+  if (typeof text === 'string') clipboard.writeText(text)
+})
+handle('fullscreen', value => window.setFullScreen(value === true))
+handle('powershell', async folder => {
+  const cwd = workspaceDirectory(folder)
+  const {env} = shellOptions(commands.get('PowerShell'))
+  // Launch a separate console, independent of Kin’s managed PTYs. The path stays out of the script.
+  const exec = require('node:util').promisify(require('node:child_process').execFile)
+  await exec(shell, ['-NoProfile', '-NonInteractive', '-Command',
+    "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory (Get-Location).Path -WindowStyle Normal -ErrorAction Stop"],
+    {cwd, env, windowsHide:true})
+})
+handle('start', (workspace, folder, team, connected = false) => {
+  if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
+  if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
+      !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
+  const cwd = workspaceDirectory(folder)
+  const existing = [...workspaces.values()].find(w => w.cwd.toLowerCase() === cwd.toLowerCase())
+  if (existing) return {existing:existing.workspace}
+  const w = {workspace, cwd, connected:connected === true, paneCount:team.length, terminals:new Map()}
+  try {
+    team.forEach((command, id) => spawnPane(w, id, command))
+  } catch (error) {
+    stopWorkspace(w)
+    throw error
+  }
+  workspaces.set(workspace, w)
+  return {cwd}
+})
+handle('session:new', (workspace, id, command) => {
+  const w = workspaces.get(workspace)
+  if (!w || !Number.isSafeInteger(id) || id < w.paneCount || w.terminals.has(id) ||
+      !commands.has(command)) throw Error('Invalid session')
+  if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
+  if (!confirm('Start another session?', w.cwd + '\n\nWindows PowerShell · ' + command +
+      '\nThe previous session stays open. These processes share the checkout and your Windows permissions.', 'Start session')) return false
+  spawnPane(w, id, command)
+  return true
+})
+handle('session:stop', (workspace, id) => {
+  const terminals = workspaces.get(workspace)?.terminals
+  if (!terminals) throw Error('Unknown workspace')
+  const term = terminals.get(id)
+  if (!term) return true
+  if (!confirm('End session ' + (id + 1) + '?', 'This will stop its shell and any running process.', 'Stop session')) return false
+  term.kill()
+  disconnect(term)
+  terminals.delete(id)
+  return true
+})
+handle('stop', workspace => {
+  const w = workspaces.get(workspace)
+  if (!w) throw Error('Unknown workspace')
+  if (w.terminals.size && !confirm('Stop this workspace?', w.cwd + '\n\nThis stops its visible and parked shells and clears its messages. Other workspaces stay open.', 'Stop terminals')) return false
+  stopWorkspace(w)
+  return true
+})
+ipcMain.on('pty:input', (event, workspace, id, data) => {
+  if (trusted(event) && typeof data === 'string') workspaces.get(workspace)?.terminals.get(id)?.write(data)
+})
+ipcMain.on('pty:resize', (event, workspace, id, cols, rows) => {
+  if (trusted(event) && Number.isInteger(cols) && Number.isInteger(rows) &&
+      cols >= 2 && rows >= 1 && cols <= 1000 && rows <= 500) {
+    try { workspaces.get(workspace)?.terminals.get(id)?.resize(cols, rows) } catch {}
+  }
+})
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', (_event, argv, cwd) => {
+    const launch = launchOptions(argv, cwd)
+    if (argv.includes('kin-login') && !launch) return
+    if (!window) { if (launch) initial = launch; return }
+    restoreWindow()
+    if (launch && ready) send('open', launch)
+    else if (launch) initial = launch
+  })
+  app.on('before-quit', () => { quitting = true })
+  app.whenReady().then(openWindow)
+  app.on('window-all-closed', () => app.quit())
+}

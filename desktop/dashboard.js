@@ -1,0 +1,403 @@
+'use strict'
+const h = value => escapeText(String(value ?? ''))
+const pages = {
+  dashboard:['grid','Dashboard'], workspace:['desk','Workspace'], activity:['log','Activity'],
+  repositories:['folder','Repositories'], board:['board','Task board'],
+  memory:['book','Memory'], settings:['settings','Settings']
+}
+const features = {}
+const labels = { codex:'Codex', claude:'Claude', antigravity:'Antigravity', gemini:'Gemini', other:'Other' }
+const label = a => Object.hasOwn(labels,a) ? labels[a] : a
+const day = stamp => new Date(stamp).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})
+const clock = stamp => new Date(stamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})
+const today = () => day(Date.now())
+const keyOf = r => r.repoPath ? r.repoPath.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase() : 'repo:'+String(r.repo||r.name).toLowerCase()
+const option = (value, text, selected) => `<option value="${h(value)}" ${value===selected?'selected':''}>${h(text)}</option>`
+const titleRow = (name, actions='') => `<div class="heading"><h2>${name}</h2><div class="row">${actions}</div></div>`
+const button = (type,text,symbol,cls='plain') => btn(type,(symbol?icon(symbol):'')+text,cls)
+const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
+let logRepos=[], appVersion=''
+let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
+let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
+let showEmpty=true, toastTimer, syncTimer, fingerprint=''
+const openIds = new Set()
+const repo = () => data.repos.find(r=>keyOf(r)===selected)
+const visibleRepos = () => data.repos.filter(r=>r.count || r.added || showEmpty || keyOf(r)===selected)
+function toast(message){
+  clearTimeout(toastTimer)
+  $('#toast').textContent=message
+  toastTimer=setTimeout(()=>$('#toast').textContent='',3800)
+}
+function show(title,body){
+  modal.innerHTML=`${titleRow(`<span id="dialog-title">${h(title)}</span>`,tool('close','close','Close'))}${body}<p role="alert" id="formError"></p>`
+  if(!modal.open) modal.showModal()
+  modal.querySelector('input:not([type=hidden]),textarea,select')?.focus()
+}
+function report(error){
+  const message=String(error.message||error).replace(/^Error invoking remote method '[^']+': Error: /,'')
+  if(modal.open) $('#formError').textContent=message
+  else toast(message)
+}
+function scheduleRefresh(){
+  clearTimeout(syncTimer)
+  syncTimer=setTimeout(refresh,250)
+}
+async function refresh(){
+  if(refreshing){again=true;return}
+  refreshing=true
+  const previous=online
+  try {
+    const snapshot=await kin.list()
+    const signature=JSON.stringify([snapshot.entries,snapshot.repos,snapshot.settings,snapshot.scanStatus,snapshot.managed])
+    online=true
+    updated=new Date()
+    errorMessage=''
+    if(signature!==fingerprint||!previous){
+      // Preserve individual checkouts even when an older Log server merged names.
+      const index=new Map(snapshot.repos.map(r=>[keyOf(r),{...r,count:0}]))
+      for(const entry of snapshot.entries){
+        const key=keyOf(entry)
+        if(!index.has(key))index.set(key,{name:entry.repo,repoPath:entry.repoPath,branch:entry.branch,count:0})
+        index.get(key).count++
+      }
+      logRepos=[...index.values()]
+      data={...snapshot,repos:withFolders(logRepos)}
+      fingerprint=signature
+      if(selected&&!repo()&&page!=='project'&&!(team&&selected===keyOf(teamProject())))selected=''
+      if(previous&&((page==='settings'&&$('#settingsForm'))||page==='memory'))sidebar()
+      else render()
+    }else updateConnection()
+  }catch(error){
+    online=false
+    errorMessage=String(error.message||error)
+    if(previous||!$('aside nav'))render()
+  }finally{
+    refreshing=false
+    if(again){again=false;scheduleRefresh()}
+  }
+}
+async function change(action,payload,message){
+  if(saving)return
+  saving=true
+  try{
+    await kin.change(action,payload)
+    modal.close()
+    if(action==='settings')fingerprint=''
+    await refresh()
+    if(action==='settings')render() // Reflect normalized scan settings.
+    toast(message)
+  }finally{saving=false}
+}
+function logStatus(){
+  return online?(data.managed?'Managed by Workspace':'Connected to an external Log service'):'Waiting for Log'
+}
+function updateConnection(){
+  if($('#logStatus'))$('#logStatus').textContent=logStatus()
+  if($('#logAddress'))$('#logAddress').textContent=data.address||''
+  if($('#logFolder'))$('#logFolder').textContent=data.dataDir||''
+  const node=$('#connection')
+  if(!node)return
+  node.classList.toggle('offline',!online)
+  node.innerHTML=`<i></i> ${online?'Log connected':'Log offline'} ${icon('reset')}`
+  node.title=online?`Refresh · ${logStatus()} · ${updated?clock(updated):''}`:'Retry · '+errorMessage
+}
+
+// Only render complete rows. Keep the selected checkout visible even at the
+// minimum window height, and leave the full list accessible from the heading.
+function fitShortcuts(){
+  const box=$('.shortcuts')
+  if(!box?.clientHeight)return
+  const rows=Math.floor(box.clientHeight/parseFloat(getComputedStyle(box).gridAutoRows))
+  if(box.dataset.rows===String(rows))return
+  box.dataset.rows=rows
+  const repos=visibleRepos()
+  const shortcuts=repos.slice(0,rows)
+  const current=repo()
+  if(rows&&current&&!shortcuts.includes(current))shortcuts[rows-1]=current
+  $('#allProjects').hidden=repos.length<=rows
+  box.innerHTML=shortcuts.map(r=>{
+    const index=data.repos.indexOf(r)
+    const duplicate=repos.some(other=>other!==r&&other.name===r.name)
+    const parent=r.repoPath?.split(/[\\/]/).at(-2)||'History'
+    const open=btn('repo:'+index,icon('folder')+'<span>'+h(r.name+(duplicate?' · '+parent:''))+'</span>','projectName',r.repoPath||r.name)
+    const w=workspaceFor(r.repoPath)
+    const count=w?.alive.filter(Boolean).length||0
+    const status=count?' · '+count+' running terminal'+(count===1?'':'s'):''
+    const title=(w?'Return to workspace for ':'Open workspace for ')+r.name+status
+    const start=r.repoPath?btn('launch:'+index,icon('desk'),'tool'+(count?' liveWorkspace':''),title):''
+    return '<div class="shortcut '+(keyOf(r)===selected?'current':'')+'">'+open+start+'</div>'
+  }).join('')
+}
+function refreshWorkspaceIndicators(){
+  const box=$('.shortcuts')
+  if(!box)return
+  delete box.dataset.rows
+  fitShortcuts()
+}
+const shortcutObserver=new ResizeObserver(fitShortcuts)
+const shell=$('#shell')
+shell.classList.toggle('collapsed',localStorage.getItem('kin.sidebarCollapsed')==='true')
+function toggleSidebar(){
+  const collapsed=shell.classList.toggle('collapsed')
+  try{localStorage.setItem('kin.sidebarCollapsed',String(collapsed))}
+  catch{toast('Could not save sidebar preference.')}
+  sidebar()
+  if(page==='workspace')focusPane(team.active)
+  else $('aside [data-action=toggleSidebar]').focus({preventScroll:true})
+}
+function sidebar(){
+  shortcutObserver.disconnect()
+  const collapsed=shell.classList.contains('collapsed')
+  $('aside').innerHTML=`<div class="sidebarHead">${logo}${tool('toggleSidebar','menu',collapsed?'Show sidebar':'Collapse sidebar')}</div>
+    <button type="button" data-action="refresh" id="connection" class="status" aria-label="Refresh activity"></button>
+    <nav>${Object.entries(pages).map(([id,[symbol,name]])=>
+    btn('page:'+id,icon(symbol)+'<span>'+name+'</span>',id===page?'current':'',collapsed?name:'')).join('')}</nav>
+    <div class="projects"><small>Projects</small>
+    <button id="allProjects" data-action="page:repositories" class="link" hidden>All ${visibleRepos().length}</button>
+    ${tool('addProject','plus','Add local project')}</div>
+    <div class="shortcuts"></div>
+    <div class="versionStrip">Kintsugi <span>v${h(appVersion)}</span></div>`
+  updateConnection()
+  fitShortcuts()
+  shortcutObserver.observe($('.shortcuts'))
+}
+function hero(title,subtitle,kicker){
+  return `<div class="hero"><div class="picture">${art.kin}</div><div class="intro"><small>${kicker}</small><h1>${title}</h1><p>${subtitle}</p></div></div>`
+}
+const badge = a => {
+  const id=['antigravity','codex','gemini','claude'].indexOf(a)
+  return `<span class="badge a${id}">${icon(['terminal','code','focus','book'][id]||'log')}</span>`
+}
+function dashboard(){
+  const now=new Date()
+  const greeting=now.getHours()<12?'morning':now.getHours()<18?'afternoon':'evening'
+  const recent=data.entries.slice(0,6)
+  const active=data.repos.filter(r=>r.count).length
+  const byAgent=new Map()
+  for(const e of data.entries)byAgent.set(e.agent,(byAgent.get(e.agent)||0)+1)
+  const summaries=[['Activity today',data.entries.filter(e=>day(e.timestamp)===today()).length,'log','today'],
+    ['Total entries',data.entries.length,'book','all'],['Repositories',data.repos.length,'folder','page:repositories']]
+  return hero(`Good ${greeting}<span>.</span>`,`${active} project${active===1?'':'s'} with logged work · ${byAgent.size} agent${byAgent.size===1?'':'s'} in history`,
+    now.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'}))+
+    titleRow('Overview',button('new','Log entry','plus')+button('addWorkspace','Open workspace','desk','cta'))+
+    `<div class="metrics">${summaries.map(([name,n,s,a])=>btn(a,`${icon(s)}<span>${name}</span><b>${n}</b>${icon('arrow')}`)).join('')}</div>
+    <div class="lower"><section>${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
+    ${recent.map(e=>btn('entry:'+data.entries.indexOf(e),`${badge(e.agent)}<span><strong>${h(e.title)}</strong><span class="muted">${h(e.repo)} · ${h(label(e.agent))} ${h(e.model)}</span></span><time>${day(e.timestamp)===today()?clock(e.timestamp):day(e.timestamp)}</time>${icon('next')}`,'entryLink')).join('')||emptyState()}</section>
+    <section>${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}
+    ${titleRow('Workspaces')}${teams.size?[...teams.values()].map(w=>{
+      const count=w.alive.filter(Boolean).length
+      return btn('resume:'+w.id,`<strong>${h(projectName(w.cwd))}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint')
+    }).join(''):btn('page:workspace','Choose a project to start a workspace.','hint')}</section></div>`
+}
+function emptyState(){
+  if(!online)return '<p class="empty">No cached entries. Check the Log service or retry.</p>'
+  return !data.entries.length?`<div class="empty">No entries yet. Run <code>klog</code> after your next task or record one here.${button('new','Log first entry','plus','link')}</div>`:
+    `<div class="empty">No matching entries.${btn('all','Clear filters','link')}</div>`
+}
+let dayOnly=false
+function activity(){
+  const list=[...new Set(data.entries.map(e=>e.agent))]
+  const picker=repo()
+  const workspaceOption=!picker&&team&&selected===keyOf(teamProject())?option(selected,team.cwd,selected):''
+  return titleRow('Activity journal',button('new','Log entry','plus','cta'))+
+    `<div class="controls"><input type="search" placeholder="Search work, branches, files…" aria-label="Search activity" value="${h(query)}">
+    <select id="repo" aria-label="Repository">${option('','All repositories')}${workspaceOption}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
+    <select id="agent" aria-label="Agent">${option('','All agents')}${list.map(a=>option(a,label(a),agent)).join('')}</select></div>
+    <div class="row filters">${button('day','Today','clock',dayOnly?'current':'')}${button('pinned','Pinned','pin',pinned?'current':'')}${btn('expand',expanded?'Collapse all':'Expand all')}${btn('all','Clear filters','link')}<span id="matches"></span></div>
+    ${picker?`<div class="scope"><span>${h(picker.repoPath||picker.name)} · ${h(picker.branch)}</span>${picker.repoPath?button('launch:'+data.repos.indexOf(picker),'Open workspace','desk'):''}</div>`:''}
+    <div id="timeline"></div>`
+}
+function detail(e){
+  const md=DOMPurify.sanitize(marked.parse(String(e.summary||'')),{ALLOWED_TAGS:['p','b','strong','i','em','ul','ol','li','pre','code','br','blockquote','h2','h3','h4','del'],ALLOWED_ATTR:[]})
+  const list=(name,items)=>Array.isArray(items)&&items.length?`<details><summary>${name} · ${items.length}</summary><pre>${items.map(h).join('\n')}</pre></details>`:''
+  const index=data.entries.indexOf(e)
+  return `<div class="detail"><div class="muted">${[e.model,e.branch,e.repoPath,e.source,e.durationSec!=null?e.durationSec+'s':''].filter(Boolean).map(h).join(' · ')}</div>
+    <div class="markdown">${md}</div>${list('Changed files',e.filesChanged)}${list('Commands',e.commands)}${list('Tags',e.tags)}
+    ${e.note?`<p class="notice">${h(e.note)}</p>`:''}
+    <div class="row">${button('pin:'+index,e.pinned?'Unpin':'Pin','pin')}${button('note:'+index,'Note','book')}${btn('copy:'+index,'Copy summary')}${btn('remove:'+index,'Delete','danger')}</div></div>`
+}
+function timeline(){
+  const target=$('#timeline')
+  if(!target)return
+  const rows=data.entries.filter(e=>(!selected||keyOf(e)===selected)&&(!agent||e.agent===agent)&&(!pinned||e.pinned)&&
+    (!dayOnly||day(e.timestamp)===today())&&(!query||[e.title,e.summary,e.repo,e.repoPath,e.branch,e.agent,e.model,e.note,e.tags,e.filesChanged,e.commands].join(' ').toLowerCase().includes(query.toLowerCase())))
+  let group=''
+  $('#matches').textContent=rows.length+' entries'
+  target.innerHTML=rows.map(e=>{
+    const date=day(e.timestamp)
+    const header=date===group?'':`<small>${date===today()?'Today':h(date)}</small>`
+    group=date
+    const open=expanded||openIds.has(e.id)
+    return `${header}<article><button class="headingLine" aria-expanded="${open}" data-action="toggle:${data.entries.indexOf(e)}">
+      <time title="${h(e.timestamp)}">${clock(e.timestamp)}</time>${badge(e.agent)}<b>${h(label(e.agent))}</b><span class="muted">${h(e.repo)}</span>
+      <strong>${e.pinned?icon('pin'):''} ${h(e.title)}</strong><span class="result ${e.status==='success'?'good':''}">${h(e.status)}</span>${icon('next')}</button>${open?detail(e):''}</article>`
+  }).join('')||emptyState()
+}
+function repositories(){
+  return titleRow('Repositories',btn('empty',showEmpty?'Hide empty':'Show empty')+button('scan','Rescan','reset')+button('addProject','Add folder','plus','cta'))+
+    `<p class="muted">${data.scanStatus?.discoveredCount??0} discovered · ${data.repos.length} including log history</p>`+
+    visibleRepos().map(r=>{
+      const index=data.repos.indexOf(r)
+      const w=workspaceFor(r.repoPath)
+      const count=w?.alive.filter(Boolean).length||0
+      const status=w?`<span class="repoStatus${count?' running':''}">${count?count+' terminal'+(count===1?'':'s')+' running':'Open · all exited'}</span>`:''
+      const open=w?btn('resume:'+w.id,'Return to workspace','link'):r.repoPath?btn('launch:'+index,'Open workspace','link'):''
+      return `<div class="registry">${btn('repo:'+index,`${icon('folder')}<span><strong>${h(r.name)}${status}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
+        <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${open}</div>`
+    }).join('')+
+    button('page:settings','Manage scan folders','settings','link')
+}
+let background={}
+function trayHint(){
+  if(background.trayError)return background.trayError
+  return background.runInTray?
+    'Closing the window keeps Log available. Open Kin or quit from the gold tray icon. Running shells require confirmation.':
+    'Closing the window quits Kin. Agents can still log offline with klog.'
+}
+function loginHint(){
+  return background.runInTray?'At sign-in, start quietly in the tray.':'At sign-in, show the dashboard.'
+}
+async function changeBackground(input){
+  const controls=document.querySelectorAll('[data-background]')
+  controls.forEach(el=>el.disabled=true)
+  try{
+    background=await kin.background(input.dataset.background,input.checked)
+    toast('Windows preferences saved')
+  }finally{
+    for(const el of controls){
+      el.disabled=false
+      el.checked=background[el.dataset.background]
+    }
+    if($('#trayHint'))$('#trayHint').textContent=trayHint()
+    if($('#loginHint'))$('#loginHint').textContent=loginHint()
+  }
+}
+function settings(){
+  const s=data.settings
+  return titleRow('Settings')+`<div class="settings"><section class="panel"><h2>Repository discovery</h2>${s?`
+    <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p><label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
+    ${data.scanStatus.dirStatus.map(d=>`<div class="muted">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</div>`).join('')}
+    <label>Scan depth<select name="scanDepth">${[1,2,3].map(n=>option(n,n,s.scanDepth)).join('')}</select></label>
+    <label><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
+    <label><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
+    <button class="cta">Save and rescan</button></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>
+    <section class="panel windows"><h2>Windows</h2>
+    <label><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
+    <p id="trayHint">${h(trayHint())}</p>
+    <label><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
+    <p id="loginHint">${loginHint()}</p>
+    <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
+    <details class="logDetails"><summary>Technical details</summary>
+    <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
+    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
+    <div class="row">${btn('refresh','Check connection','link')}${btn('quit','Quit Kintsugi','danger')}</div>
+    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section></div>`
+}
+function render(){
+  if(page==='workspace')return sidebar()
+  const input=$('main input[type=search]')
+  const cursor=document.activeElement===input&&input?[input.selectionStart,input.selectionEnd]:null
+  sidebar()
+  const banner=online?'':`<div class="warning">${h(errorMessage||'Connecting to Kintsugi Log…')}${btn('refresh','Retry')}</div>`
+  const content=features[page]?.view || {dashboard,activity,repositories,settings}[page]
+  $('main').innerHTML=banner+content()
+  timeline()
+  if(cursor&&page==='activity'){
+    const box=$('main input[type=search]')
+    box.focus({preventScroll:true})
+    box.setSelectionRange(...cursor)
+  }
+}
+function navigate(id,filtered=false){
+  if(id==='workspace')return team?resume():launch()
+  modal.close()
+  leaveWorkspace()
+  if(id==='activity'&&!filtered&&features[page])return journal(project===inbox?'':projectKey(project))
+  if(id!=='project'&&features[id]&&!features[page])setProject(repo()||teamProject())
+  page=id
+  if(page==='board')openIssueBoard()
+  render()
+  window.scrollTo(0,0)
+}
+function journal(key='',author='',todayFilter=false){
+  selected=key; agent=author; dayOnly=todayFilter; pinned=false; query=''; expanded=false
+  openIds.clear()
+  navigate('activity',true)
+}
+function manual(){
+  const r=repo()
+  show('Log entry',`<form id="manual"><div class="pair"><label>Repository<input name="repo" required value="${h(r?.name)}" list="repos"></label>
+    <datalist id="repos">${data.repos.map(v=>option(v.name,v.name)).join('')}</datalist>
+    <label>Branch<input name="branch" value="${h(r?.branch)}"></label>
+    <label>Agent<select name="agent">${Object.entries(labels).map(([a,l])=>option(a,l)).join('')}</select></label><label>Model<input name="model"></label></div>
+    <label>Title<input name="title" maxlength="200" required></label><label>Markdown summary<textarea name="summary" rows="4" required></textarea></label>
+    <label>Changed files · comma separated<input name="files"></label>
+    <label>Outcome<select name="status">${['success','partial','error','info'].map(v=>option(v,v)).join('')}</select></label>
+    <button class="cta">Save entry</button></form>`)
+}
+async function action(value,button){
+  const [type,arg]=value.split(':')
+  const e=data.entries[Number(arg)]
+  if(type==='quit')return kin.quit()
+  if(type==='toggleSidebar')return toggleSidebar()
+  if(type==='page')return navigate(arg)
+  if(type==='all')return journal()
+  if(type==='today')return journal('','',true)
+  if(type==='agent')return journal('',decodeURIComponent(arg))
+  if(type==='repo')return openProject(data.repos[arg])
+  if(type==='addProject')return addProject()
+  if(type==='entry'){journal(page==='project'?selected:'');openIds.add(e.id);timeline();$('#timeline [aria-expanded=true]')?.scrollIntoView({block:'center'});return}
+  if(type==='refresh'){fingerprint='';await refresh();if(page==='settings')toast(online?'Log connected':'Log offline');return}
+  if(type==='new')return manual()
+  if(type==='scan')return change('scan',{},'Repository list refreshed')
+  if(type==='empty'){showEmpty=!showEmpty;return render()}
+  if(type==='close')return modal.close()
+  if(type==='toggle'){
+    if(expanded){expanded=false;data.entries.forEach(item=>openIds.add(item.id))}
+    if(openIds.has(e.id))openIds.delete(e.id);else openIds.add(e.id)
+    render()
+    $(`[data-action="toggle:${arg}"]`)?.focus({preventScroll:true})
+    return
+  }
+  if(type==='expand'){expanded=!expanded;openIds.clear();return render()}
+  if(type==='pinned'){pinned=!pinned;return render()}
+  if(type==='day'){dayOnly=!dayOnly;return render()}
+  if(type==='copy'){await kin.copy(e.summary);return toast('Summary copied')}
+  if(type==='pin')return change('update',{id:e.id,pinned:!e.pinned},e.pinned?'Unpinned':'Pinned')
+  if(type==='note')return show('Entry note',`<form id="note"><input name="id" type="hidden" value="${h(e.id)}"><label>${h(e.title)}<textarea name="note" rows="5">${h(e.note)}</textarea></label><button class="cta">Save note</button></form>`)
+  if(type==='remove')return show('Delete this entry?',`<form id="delete"><input name="id" type="hidden" value="${h(e.id)}"><p>${h(e.title)}</p><p>This removes it from your shared Kintsugi Log.</p><div class="actions">${btn('close','Cancel','plain')}<button class="danger">Delete permanently</button></div></form>`)
+  if(features[page]?.actions[type])return features[page].actions[type](arg)
+  return terminalAction(type,arg,button)
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]')
+  if(button) action(button.dataset.action,button).catch(report)
+})
+document.addEventListener('input',event=>{
+  if(event.target.matches('main input[type=search]:not(#findMemo)')){query=event.target.value;timeline()}
+})
+document.addEventListener('change',event=>{
+  if(event.target.dataset.background)return changeBackground(event.target).catch(report)
+  if(event.target.id==='projectPicker'){
+    setProject(projectChoices().get(event.target.value))
+    selected=project===inbox?'':projectKey(project)
+    if(page==='board')openIssueBoard()
+    render()
+  }
+  if(event.target.id==='repo'){selected=event.target.value;render()}
+  if(event.target.id==='agent'){agent=event.target.value;timeline()}
+})
+async function save(form){
+  const values=Object.fromEntries(new FormData(form))
+  if(form.getAttribute('id')==='settingsForm')return change('settings',{...values,autoScan:!!values.autoScan,onlyGitRepos:!!values.onlyGitRepos},'Scan settings saved')
+  if(form.getAttribute('id')==='note')return change('update',values,'Note saved')
+  if(form.getAttribute('id')==='delete')return change('delete',values,'Entry deleted')
+  if(form.getAttribute('id')==='manual'){
+    const matches=data.repos.filter(r=>r.name===values.repo)
+    const path=repo()?.name===values.repo?repo().repoPath:matches.length===1?matches[0].repoPath:''
+    return change('add',{...values,repoPath:path},'Entry saved')
+  }
+  if(form.getAttribute('id')==='launch')return startTeam(values)
+  return features[page]?.forms[form.getAttribute('id')]?.(values)
+}
+document.addEventListener('submit',event=>{event.preventDefault();save(event.target).catch(report)})

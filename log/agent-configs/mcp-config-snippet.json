@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "kintsugi-log": {
+      "command": "kintsugi-mcp",
+      "args": []
+    }
+  }
+}

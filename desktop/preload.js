@@ -1,0 +1,21 @@
+const { contextBridge, ipcRenderer } = require('electron')
+const call = channel => (...args) => ipcRenderer.invoke(channel, ...args)
+const listen = channel => fn => { ipcRenderer.on(channel, (_event, data) => fn(data)) }
+contextBridge.exposeInMainWorld('kin', {
+  origin: call('issues:origin'), issues: call('issues:list'), issueWeb: call('issues:web'),
+  projectGithub: call('project:github'),
+  background: call('background:change'), quit: call('app:quit'),
+  initial: call('initial'), list: call('log:list'), change: call('log:change'),
+  onRequest: listen('workspace:request'),
+  respond: (key,result,error) => ipcRenderer.send('workspace:response',key,result,error),
+  arm: call('inbox:arm'), notify: call('inbox:notify'),
+  usage: call('usage'), branches: call('branches'),
+  directory: (workspace, id, dir) => ipcRenderer.send('pty:directory', workspace, id, dir),
+  resolveFolder: call('resolveFolder'), folder: call('folder'), copy: call('copy'), paste: call('paste'), fullscreen: call('fullscreen'),
+  newSession: call('session:new'), endSession: call('session:stop'),
+  start: call('start'), stop: call('stop'), powershell: call('powershell'),
+  fullscreenChanged: listen('fullscreen:changed'),
+  input: (workspace, id, data) => ipcRenderer.send('pty:input', workspace, id, data),
+  resize: (workspace, id, cols, rows) => ipcRenderer.send('pty:resize', workspace, id, cols, rows),
+  changed: listen('log:changed'), output: listen('pty:data'), exit: listen('pty:exit'), open: listen('open')
+})

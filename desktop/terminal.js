@@ -1,5 +1,5 @@
 'use strict'
-let team=null, commands=[], serial=0, starting=null
+let team=null, commands=[], quickShellNames=['PowerShell','Command Prompt'], serial=0, starting=null
 const teams=new Map()
 const layouts={
   single:{name:'One pane',panes:['Terminal']},
@@ -8,7 +8,7 @@ const layouts={
   trio:{name:'Three panes',panes:['Top','Bottom left','Bottom right']},
   quad:{name:'Four panes',panes:['Top left','Top right','Bottom left','Bottom right']}
 }
-const workspaceFor=path=>path&&[...teams.values()].find(w=>keyOf(teamProject(w))===keyOf({repoPath:path}))
+const workspaceFor=path=>path?[...teams.values()].find(w=>w.kind!=='terminal'&&keyOf(teamProject(w))===keyOf({repoPath:path})):null
 function commandOptions(selected){
   const missing=selected&&!commands.includes(selected)
   return (missing?'<option value="" selected disabled>Unavailable · '+h(selected)+'</option>':'')+
@@ -23,13 +23,13 @@ function chooseWorkspace(fullscreen=false,preferred=''){
   for(const dir of [current,recent]){
     if(dir)choices.set(keyOf({repoPath:dir}),{name:projectName(dir),repoPath:dir})
   }
-  for(const w of teams.values())choices.set(keyOf(teamProject(w)),teamProject(w))
+  for(const w of teams.values())if(w.kind!=='terminal')choices.set(keyOf(teamProject(w)),teamProject(w))
   for(const r of data.repos)if(r.repoPath)choices.set(keyOf(r),r)
   show('Open workspace',`<div id="workspacePicker">
     <div class="chooseSearch">${icon('search')}<input type="search" placeholder="Find a project or paste a folder path" aria-label="Find a project"></div>
     <div class="chooseHeader"><small>Local projects</small><span class="muted" id="choiceCount"></span></div>
     <div id="workspaceChoices"></div>
-    <div class="chooseFooter">${button('pick','Browse folders','folder')}${button('page:settings','Scan settings','settings','link')}</div>
+    <div class="chooseFooter"><div class="row">${button('pick','Browse folders','folder')}${button('quickTerminal:PowerShell','Quick terminal','terminal')}</div>${button('page:settings','Scan settings','settings','link')}</div>
   </div>`)
   const search=$('#workspacePicker input')
   const list=$('#workspaceChoices')
@@ -84,6 +84,7 @@ async function launch(path='',fullscreen=false){
     </div>
     ${layouts.quad.panes.map((_,i)=>`<label class="paneChoice"><span></span><select required name="pane${i}">${commandOptions(choices[i])}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember layout, commands and environments for this folder</label>
+    <label><input name="resume" type="checkbox" ${saved.resume?'checked':''}> Resume last session in this folder when available</label>
     <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex and Claude to shared Memory and session inboxes via MCP</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
     <p class="muted">Choose a Codex home per pane to use different accounts. Shell default uses your PowerShell environment. Only open trusted folders.</p>
@@ -100,17 +101,142 @@ async function launch(path='',fullscreen=false){
   showPanes()
   form.querySelector('[name=layout]:checked').focus()
 }
+function workspaceBar(w){
+  const isTerm=w.kind==='terminal'
+  return `<div class="bar">
+    ${tool('toggleSidebar','menu','Show sidebar')}
+    ${btn('home',icon('grid')+'Dashboard','home','Dashboard')}
+    <div class="workspaceTabs" role="tablist" aria-label="Open workspaces and terminals"></div>
+    <div class="barQuick">
+      ${tool('addWorkspace','plus','Open another workspace')}
+      <div class="quickTermGroup">
+        ${btn('quickTerminal:PowerShell',icon('terminal'),'tool quickTermBtn','New PowerShell terminal')}
+        ${btn('quickTermMenu','▾','tool quickTermCaret','Choose terminal shell')}
+      </div>
+    </div>
+    <div class="row">${isTerm?'':button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
+}
+function isWorkspaceWorking(w,now=Date.now()){
+  return !!w&&w.alive.some((live,id)=>live&&(w.busyUntil?.[id]||0)>now)
+}
+function updateTabActivity(w){
+  const tab=work.querySelector(`.workspaceTab[data-workspace-id="${w.id}"]`)
+  if(!tab)return
+  tab.classList.toggle('working',!!w.working)
+  const busy=tab.querySelector('.tabBusy')
+  if(busy)busy.hidden=!w.working
+  const count=w.alive.filter(Boolean).length
+  const isTerm=w.kind==='terminal'
+  const label=tab.querySelector('.tabLabel')?.textContent||''
+  const trigger=tab.querySelector('.tabSelect')||tab
+  trigger.title=(isTerm?label+' · '+w.cwd:w.cwd)+(w.working?' · Working':'')+(count?' · '+count+' running':' · exited')
+}
+function syncWorkspaceActivity(w){
+  if(!w)return
+  clearTimeout(w.busyTimer)
+  w.busyTimer=null
+  const now=Date.now()
+  const active=isWorkspaceWorking(w,now)
+  const changed=w.working!==active
+  w.working=active
+  if(active){
+    const nextExpiry=Math.max(...w.alive.map((live,id)=>live?(w.busyUntil?.[id]||0):0))
+    w.busyTimer=setTimeout(()=>syncWorkspaceActivity(w),Math.max(100,nextExpiry-now+30))
+  }
+  if(changed){
+    updateTabActivity(w)
+    refreshWorkspaceIndicators()
+  }
+}
+function markPaneWorking(w,id,duration=2600){
+  if(!w||!w.alive[id])return
+  w.busyUntil??=[]
+  const until=Date.now()+duration
+  if((w.busyUntil[id]||0)<until)w.busyUntil[id]=until
+  syncWorkspaceActivity(w)
+}
+function isWorkOutput(w,id,chunk){
+  if(!w||!w.alive[id]||!chunk)return false
+  const now=Date.now()
+  if(now-(w.paneStartedAt?.[id]||w.startedAt||0)<2500)return false
+  const visible=chunk
+    .replace(/\x1b\]9;9;[^\x07\x1b]*(?:\x07|\x1b\\)/g,'')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'')
+  if(!visible.trim())return false
+  const sinceInput=now-(w.lastInputAt?.[id]||0)
+  if(sinceInput<180&&!w.lastInputEnter?.[id]&&visible.length<=8&&!/[\r\n]/.test(visible))return false
+  return true
+}
+function renderWorkspaceTabs(activeW=team){
+  if(!activeW)return
+  const strip=activeW.root.querySelector('.workspaceTabs')
+  if(!strip)return
+  const all=[...teams.values()]
+  const termCounts=new Map()
+  strip.innerHTML=all.map(t=>{
+    const isTerm=t.kind==='terminal'
+    const current=t===activeW
+    const count=t.alive.filter(Boolean).length
+    const working=isWorkspaceWorking(t)
+    t.working=working
+    let label
+    if(isTerm){
+      const n=(termCounts.get(t.shellName)||0)+1
+      termCounts.set(t.shellName,n)
+      label=n>1?t.shellName+' '+n:t.shellName
+    }else{
+      const name=projectName(t.cwd)
+      const dup=all.some(o=>o!==t&&o.kind!=='terminal'&&projectName(o.cwd)===name)
+      label=dup?name+' · '+(t.cwd.split(/[\\/]/).at(-2)||t.cwd):name
+    }
+    const cls='workspaceTab'+(isTerm?' terminalTab':'')+(current?' active':'')+(working?' working':'')
+    const tip=(isTerm?label+' · '+t.cwd:t.cwd)+(working?' · Working':'')+(count?' · '+count+' running':' · exited')
+    const closeTitle=isTerm?'Close '+label:'Stop '+label
+    return `<div class="${cls}" data-workspace-id="${t.id}">`+
+      `<button type="button" role="tab" aria-selected="${current}" class="tabSelect" data-action="resume:${t.id}" title="${h(tip)}">`+
+      `${icon(isTerm?'terminal':'desk')}<span class="tabLabel">${h(label)}</span>`+
+      `<span class="tabBusy"${working?'':' hidden'} aria-label="Working"><i></i><i></i><i></i></span>`+
+      `<i class="tabDot${count?' live':''}" aria-hidden="true"></i></button>`+
+      `<button type="button" class="tabClose" data-action="stop:${t.id}" title="${h(closeTitle)}" aria-label="${h(closeTitle)}">${icon('close')}</button></div>`
+  }).join('')
+  strip.querySelector('.workspaceTab.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+async function startQuickTerminal(shellName='PowerShell'){
+  if(starting)return
+  closeQuickMenu()
+  const shell=quickShellNames.includes(shellName)?shellName:quickShellNames[0]||'PowerShell'
+  const now=Date.now()
+  const w={id:++serial,kind:'terminal',shellName:shell,connected:false,providers:[shell],paneNames:['Terminal'],slots:[0],boxes:[],alive:[true],terms:[],fits:[],
+    limits:[],branches:[],observers:[],pending:[[]],active:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:[now],lastInputAt:[0],lastInputEnter:[false],busyUntil:[0],working:false,busyTimer:null,root:document.createElement('div')}
+  starting=w
+  let result
+  try{result=await kin.quickTerminal(w.id,shell)}
+  finally{starting=null}
+  w.cwd=result.cwd
+  teams.set(w.id,w)
+  w.root.className='workspaceBody terminalWorkspace'
+  w.root.innerHTML=`${workspaceBar(w)}
+    <div class="grid single"><article data-pane="0"><div class="strip">
+    <span class="termTitle">${icon('terminal')}<span>${h(shell)}</span></span><span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
+    </div><div class="terminal" id="term0"></div></article></div>`
+  resume(w,isFullscreen())
+  installTerminal(w,0,w.root.querySelector('#term0'))
+  focusPane(0)
+}
 async function startTeam(values){
   if(starting)return
   const layout=values.layout
   const paneNames=layouts[layout].panes
   const providers=paneNames.map((_,i)=>values['pane'+i])
-  const w={id:++serial,connected:!!values.connected,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
-    limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],root:document.createElement('div')}
+  const now=Date.now()
+  const w={id:++serial,kind:'workspace',connected:!!values.connected,resume:!!values.resume,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
+    limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:providers.map(()=>now),lastInputAt:providers.map(()=>0),lastInputEnter:providers.map(()=>false),busyUntil:providers.map(()=>0),working:false,busyTimer:null,root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
-  try {result=await kin.start(w.id,values.cwd,providers,w.connected)}
+  try {result=await kin.start(w.id,values.cwd,providers,w.connected,w.resume)}
   finally {starting=null}
   if(result.existing)return resume(teams.get(result.existing),!!values.fullscreen)
   const {cwd}=result
@@ -119,27 +245,21 @@ async function startTeam(values){
   try{
     localStorage.setItem('lastFolder',cwd)
     const key='providers:'+keyOf({repoPath:cwd})
-    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected}))
+    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected,resume:w.resume}))
     else localStorage.removeItem(key)
     if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
   }catch{toast('Could not save launch preferences.')}
   w.root.className='workspaceBody'
-  w.root.innerHTML=`<div class="bar">
-    ${tool('toggleSidebar','menu','Show sidebar')}
-    ${btn('home',icon('grid')+'Dashboard','home','Dashboard')}
-    <select class="workspaceSelect" aria-label="Switch workspace" title="${h(cwd)}"></select>
-    ${tool('addWorkspace','plus','Open another workspace')}
-    <div class="row">${button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
-    ${tool('fullscreen','expand','Enter full screen')}${btn('stop','Stop workspace','danger')}</div></div>
+  w.root.innerHTML=`${workspaceBar(w)}
     <div class="grid ${layout}">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
     ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
-    ${tool('mail:'+i,'mail','Messages for pane '+(i+1))}${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
+    ${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
     <div class="terminal" id="term${i}"></div></article>`).join('')}
     ${['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':''}
     ${['stacked','trio','quad'].includes(layout)?'<div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div>':''}</div>`
   w.root.querySelectorAll('.sizer').forEach(bar=>bindDivider(bar,cwd,layout))
   resume(w,!!values.fullscreen)
-  providers.forEach((_,i)=>installTerminal(w,i,$('#term'+i)))
+  providers.forEach((_,i)=>installTerminal(w,i,w.root.querySelector('#term'+i)))
   focusPane(w.active)
 }
 function installTerminal(workspace,i,box){
@@ -164,7 +284,14 @@ function installTerminal(workspace,i,box){
     workspace.terms[i]=term
     workspace.fits[i]=fit
     term.onResize(({cols,rows})=>kin.resize(workspace.id,i,cols,rows))
-    term.onData(chunk=>{if(workspace.alive[i])kin.input(workspace.id,i,chunk)})
+    term.onData(chunk=>{
+      if(!workspace.alive[i])return
+      workspace.lastInputAt??=[]
+      workspace.lastInputEnter??=[]
+      workspace.lastInputAt[i]=Date.now()
+      workspace.lastInputEnter[i]=/[\r\n]/.test(chunk)
+      kin.input(workspace.id,i,chunk)
+    })
     term.attachCustomKeyEventHandler(e=>{
       if((e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='v')||
           (e.shiftKey&&!e.ctrlKey&&e.key==='Insert')){
@@ -211,11 +338,23 @@ function installTerminal(workspace,i,box){
 function paintLimit(w,slot,pane){
   const id=w.slots[slot],meter=pane.querySelector('.limit')
   const limit=w.limits[id]
-  meter.hidden=!w.alive[id]||!limit||limit.reset<=Date.now()
+  const now=Date.now()
+  const five=limit?.fiveHour&&limit.fiveHour.reset>now?limit.fiveHour:null
+  const week=limit?.weekly&&limit.weekly.reset>now?limit.weekly:null
+  meter.hidden=!w.alive[id]||(!five&&!week)
   if(meter.hidden)return
-  meter.title='Last Codex reading at '+clock(limit.at)+' · '+limit.left+'% left in 5 hours · resets '+new Date(limit.reset).toLocaleString()
+  const parts=[], items=[]
+  if(five){
+    parts.push('5h: '+five.left+'% left · resets '+new Date(five.reset).toLocaleString()+' (read '+clock(five.at)+')')
+    items.push('<span class="limitItem"><span>5h '+five.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+five.left+'"></meter></span>')
+  }
+  if(week){
+    parts.push('7d: '+week.left+'% left · resets '+new Date(week.reset).toLocaleString()+' (read '+clock(week.at)+')')
+    items.push('<span class="limitItem"><span>7d '+week.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+week.left+'"></meter></span>')
+  }
+  meter.title='Codex usage · '+parts.join(' · ')
   meter.setAttribute('aria-label',meter.title)
-  meter.innerHTML='<span>5h · '+limit.left+'% left</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+limit.left+'"></meter>'
+  meter.innerHTML=items.join('')
 }
 async function refreshLimits(w){
   if(!w||w!==team||work.hidden||document.hidden||w.readingLimits)return
@@ -254,31 +393,54 @@ function updateStrips(w){
     paintLimit(w,slot,pane)
     const name=sessionName(w,id)
     const button=pane.querySelector('.switcher')
-    button.innerHTML=icon('terminal')+'<span>'+h(name)+'</span> ▾'
-    button.title='Switch session · '+name
-    button.setAttribute('aria-expanded',String(slot===menuSlot&&w===team))
+    if(button){
+      button.innerHTML=icon('terminal')+'<span>'+h(name)+'</span> ▾'
+      button.title='Switch session · '+name
+      button.setAttribute('aria-expanded',String(slot===menuSlot&&w===team))
+    }
     pane.querySelector('.state').textContent=w.alive[id]?'Running':'Exited'
-    const mail=pane.querySelector('[data-action^="mail:"]')
-    if(!mail)return
-    const count=w.messages.filter(m=>m.to===id&&!m.read).length
-    mail.classList.toggle('unread',!!count)
-    mail.innerHTML=icon('mail')+(count||'')
-    mail.title='Messages · '+name+(count?' · '+count+' unread':'')
   })
 }
 
-let menuSlot=-1
+let menuSlot=-1, quickAnchor=null
 const menu=document.createElement('div')
 menu.id='sessionMenu'
 menu.popover='manual'
 document.body.append(menu)
+const quickMenu=document.createElement('div')
+quickMenu.id='quickTermMenu'
+quickMenu.popover='manual'
+document.body.append(quickMenu)
 function closeMenu(){
-  menu.hidePopover()
+  if(menu.matches(':popover-open'))menu.hidePopover()
   if(menuSlot!==-1)work.querySelectorAll('.switcher')[menuSlot]?.setAttribute('aria-expanded','false')
   menuSlot=-1
 }
+function closeQuickMenu(){
+  if(quickMenu.matches(':popover-open'))quickMenu.hidePopover()
+  quickAnchor?.setAttribute('aria-expanded','false')
+  quickAnchor=null
+}
+function openQuickMenu(anchor){
+  if(quickAnchor===anchor)return closeQuickMenu()
+  closeMenu()
+  closeQuickMenu()
+  quickMenu.innerHTML=quickShellNames.map(name=>
+    btn('quickTerminal:'+name,icon('terminal')+'<span>'+h(name)+'</span>','quickChoice')
+  ).join('')
+  quickAnchor=anchor
+  anchor.setAttribute('aria-expanded','true')
+  const rect=anchor.getBoundingClientRect()
+  quickMenu.showPopover({source:anchor})
+  const left=Math.max(6,Math.min(rect.right-quickMenu.offsetWidth,innerWidth-quickMenu.offsetWidth-6))
+  const top=rect.bottom+4+quickMenu.offsetHeight<=innerHeight?rect.bottom+4:rect.top-quickMenu.offsetHeight-4
+  quickMenu.style.left=left+'px'
+  quickMenu.style.top=top+'px'
+  quickMenu.querySelector('button')?.focus()
+}
 function dismissOutside(event){
   if(menuSlot!==-1&&!menu.contains(event.target)&&!event.target.closest('.switcher'))closeMenu()
+  if(quickAnchor&&!quickMenu.contains(event.target)&&!event.target.closest('[data-action=quickTermMenu]'))closeQuickMenu()
 }
 document.addEventListener('pointerdown',dismissOutside,true)
 document.addEventListener('focusin',dismissOutside)
@@ -290,7 +452,15 @@ menu.addEventListener('keydown',event=>{
     anchor?.focus()
   }
 })
-window.addEventListener('resize',closeMenu)
+quickMenu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){
+    event.preventDefault()
+    const anchor=quickAnchor
+    closeQuickMenu()
+    anchor?.focus()
+  }
+})
+window.addEventListener('resize',()=>{closeMenu();closeQuickMenu()})
 function sessionMenu(slot){
   if(menuSlot===slot)return closeMenu()
   closeMenu()
@@ -329,6 +499,10 @@ async function newSession(w,slot,command){
   const id=w.providers.length
   w.pending[id]=[]
   w.alive[id]=true
+  w.paneStartedAt[id]=Date.now()
+  w.lastInputAt[id]=0
+  w.lastInputEnter[id]=false
+  w.busyUntil[id]=0
   try{
     if(!await kin.newSession(w.id,id,command))return
     w.providers[id]=command
@@ -384,6 +558,7 @@ function setFullscreen(value){
 function leaveWorkspace(){
   if(work.hidden)return
   closeMenu()
+  closeQuickMenu()
   setFullscreen(false)
   work.hidden=true
   $('main').hidden=false
@@ -391,21 +566,19 @@ function leaveWorkspace(){
 function resume(w=team,fullscreen=isFullscreen()){
   modal.close()
   closeMenu()
+  closeQuickMenu()
   team=w
   page='workspace'
-  selected=keyOf(teamProject())
-  setProject(teamProject())
+  const tp=teamProject(w)
+  if(tp){
+    selected=keyOf(tp)
+    setProject(tp)
+  }
   $('main').hidden=true
   work.hidden=false
   work.replaceChildren(w.root)
   work.className=w.zoom===-1?'':'solo'
-  const picker=work.querySelector('.workspaceSelect')
-  const all=[...teams.values()]
-  picker.innerHTML=all.map(t=>{
-    const name=projectName(t.cwd)
-    return option(t.id,all.some(o=>o!==t&&projectName(o.cwd)===name)?t.cwd:name,w.id)
-  }).join('')
-  picker.onchange=()=>resume(teams.get(Number(picker.value)))
+  renderWorkspaceTabs(w)
   updateStrips(w)
   refreshBranches(w)
   refreshLimits(w)
@@ -461,7 +634,7 @@ function bindDivider(node,cwd,layout){
     }
   }
 }
-async function terminalAction(type,arg){
+async function terminalAction(type,arg,button){
   switch(type){
     case 'powershell':{
       const form=modal.open&&$('#launch')
@@ -469,6 +642,8 @@ async function terminalAction(type,arg){
       if(form&&form.isConnected)modal.close()
       break
     }
+    case 'quickTerminal':return startQuickTerminal(arg||'PowerShell')
+    case 'quickTermMenu':return openQuickMenu(button)
     case 'launch':return launch(data.repos[arg].repoPath)
     case 'chooseProject':return chooseWorkspace($('#launch [name=fullscreen]').checked,$('#launch [name=cwd]').value)
     case 'pick':{
@@ -479,22 +654,27 @@ async function terminalAction(type,arg){
     }
     case 'addWorkspace':return chooseWorkspace(isFullscreen())
     case 'resume':return resume(teams.get(Number(arg)))
-    case 'mail':return sessionMail(team,Number(arg))
     case 'sessions':return sessionMenu(Number(arg))
     case 'attach':return attachSession(...arg.split(',').map(Number))
     case 'end':return endSession(...arg.split(',').map(Number))
     case 'zoom':return maximise(Number(arg))
     case 'fullscreen':return setFullscreen(!isFullscreen())
     case 'immersive':work.classList.toggle('immersive');focusPane(team.active);break
-    case 'history':return journal(keyOf(teamProject()))
+    case 'history':return journal(teamProject()?keyOf(teamProject()):'')
     case 'home':return navigate('dashboard')
     case 'stop':{
-      const w=team
-      if(!await kin.stop(w.id))return
+      const w=arg?teams.get(Number(arg)):team
+      if(!w||!await kin.stop(w.id))return
+      clearTimeout(w.busyTimer)
       w.observers.forEach(o=>o.disconnect())
       w.terms.forEach(t=>t.dispose())
       teams.delete(w.id)
-      if(w!==team)return
+      if(w!==team){
+        if(team)renderWorkspaceTabs(team)
+        refreshWorkspaceIndicators()
+        if(page==='dashboard'||page==='project'||page==='repositories')render()
+        return
+      }
       team=teams.values().next().value
       if(team)return resume()
       work.replaceChildren()
@@ -506,12 +686,17 @@ async function terminalAction(type,arg){
 work.addEventListener('dblclick',e=>{
   if(e.target.closest('.strip')&&!e.target.closest('button'))maximise(Number(e.target.closest('article').dataset.pane))
 })
+work.addEventListener('auxclick',e=>{
+  if(e.button!==1)return
+  const tab=e.target.closest('.workspaceTab')
+  if(tab){e.preventDefault();terminalAction('stop',tab.dataset.workspaceId).catch(report)}
+})
 work.addEventListener('focusin',e=>{
   const pane=e.target.closest('article')
   if(pane&&!e.target.closest('button')&&Number(pane.dataset.pane)!==team.active)focusPane(Number(pane.dataset.pane))
 })
 document.addEventListener('keydown',e=>{
-  if(work.hidden||modal.open||menuSlot!==-1)return
+  if(work.hidden||modal.open||menuSlot!==-1||quickAnchor)return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
   const {zoom}=team
   if(e.key==='Escape'&&(zoom!==-1||work.classList.contains('immersive'))){
@@ -526,14 +711,18 @@ kin.output(({workspace,id,data})=>{
   const w=receiving(workspace)
   if(w?.terms[id])w.terms[id].write(data)
   else w?.pending[id]?.push(data)
+  if(w&&isWorkOutput(w,id,data))markPaneWorking(w,id)
 })
 kin.exit(({workspace,id,exitCode})=>{
   const w=receiving(workspace)
   if(!w)return
   w.alive[id]=false
+  if(w.busyUntil)w.busyUntil[id]=0
+  syncWorkspaceActivity(w)
   const status=w.root.querySelector(`[data-pane="${w.slots.indexOf(id)}"] .state`)
   updateStrips(w)
   if(status)status.textContent=`Exited · ${exitCode}`
+  if(team)renderWorkspaceTabs(team)
   if(page==='dashboard'||page==='project'||page==='repositories')render()
   else refreshWorkspaceIndicators()
 })
@@ -550,6 +739,7 @@ kin.open(args=>launch(args.path,args.fullscreen).catch(report))
 kin.initial().then(info=>{
   appVersion=info.version
   commands=info.commands
+  if(Array.isArray(info.shells)&&info.shells.length)quickShellNames=info.shells
   background=info.background
   data.repos=withFolders([])
   refresh()

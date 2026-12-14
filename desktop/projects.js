@@ -1,6 +1,20 @@
 'use strict'
 // The working set belongs to this desktop profile. Logs and terminal output never enter it automatically.
 const folderList=()=>JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
+const pinnedProjectKeys=()=>{
+  try{
+    const list=JSON.parse(localStorage.getItem('kin.pinnedProjects.v1')||'[]')
+    return Array.isArray(list)?list:[]
+  }catch{return []}
+}
+const isProjectPinned=row=>pinnedProjectKeys().includes(keyOf(row))
+function toggleProjectPin(key){
+  const list=pinnedProjectKeys()
+  const next=list.includes(key)?list.filter(k=>k!==key):[key,...list]
+  try{localStorage.setItem('kin.pinnedProjects.v1',JSON.stringify(next))}
+  catch{toast('Could not save pinned projects.');return}
+  render()
+}
 function withFolders(repos){
   const all=new Map(repos.map(r=>[keyOf(r),r]))
   const pinned=[...new Map(folderList().map(dir=>[keyOf({repoPath:dir}),dir])).values()].map(repoPath=>{
@@ -31,7 +45,7 @@ function openProject(row){
 const inbox={name:'Personal inbox',repoPath:''}
 const projectKey=p=>p===inbox?'inbox':keyOf(p)
 let project=inbox
-const teamProject=(w=team)=>w&&{name:projectName(w.cwd),repoPath:w.cwd}
+const teamProject=(w=team)=>w&&w.kind!=='terminal'&&{name:projectName(w.cwd),repoPath:w.cwd}
 function setProject(value){
   project=value||inbox
 }
@@ -101,6 +115,7 @@ function projectView(){
     (row.repoPath?button('openProject',workspace?'Return to workspace':'Open workspace','desk','cta'):''))+
     '<div class="scope"><span class="muted">'+h(row.repoPath||'History only')+' · '+h(row.branch||'No recorded branch')+
     ' · '+sessions+' session'+(sessions===1?'':'s')+' running</span><div class="row projectLinks">'+
+    button('pinProject:'+encodeURIComponent(keyOf(row)),isProjectPinned(row)?'Unpin project':'Pin project','pin','link')+
     (row.repoPath?button('projectGithub','Open on GitHub','arrow','link'):'')+
     (row.added?btn('forgetFolder','Remove shortcut','link'):'')+'</div></div>'+
     '<div class="metrics pair">'+summaries.map(([name,n,id])=>btn('page:'+id,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+

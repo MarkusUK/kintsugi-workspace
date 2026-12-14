@@ -10,7 +10,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 
 async function smoke() {
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kin-test-'))
+  const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'kin-test-')))
   const server=net.createServer()
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   const port=String(server.address().port)
@@ -284,22 +284,39 @@ async function smoke() {
       await checkCaption()
       const state=await p.evaluate(()=>{
         const sidebar=document.querySelector('aside')
-        const strip=sidebar.querySelector('.versionStrip').getBoundingClientRect()
-        const links=[...sidebar.querySelectorAll('button:not([hidden])')]
+        const foot=sidebar.querySelector('.sidebarFoot').getBoundingClientRect()
+        const conn=sidebar.querySelector('#connection')
+        const ver=sidebar.querySelector('.versionLabel').getBoundingClientRect()
+        const navBtns=[...sidebar.querySelectorAll('nav button')]
         return {
           fits:sidebar.scrollHeight<=sidebar.clientHeight&&sidebar.scrollWidth<=sidebar.clientWidth&&
-            Math.abs(strip.bottom-innerHeight)<1&&links.every(b=>b.getBoundingClientRect().bottom<=strip.top),
+            Math.abs(foot.bottom-innerHeight)<1&&navBtns.every(b=>b.getBoundingClientRect().bottom<=foot.top),
+          connAtBottom:conn.getBoundingClientRect().top>=foot.top-1&&conn.tagName!=='BUTTON'&&!conn.querySelector('svg'),
+          sameRow:Math.abs(conn.getBoundingClientRect().top-ver.top)<6&&conn.getBoundingClientRect().right<=ver.left,
           rows:sidebar.querySelectorAll('.shortcut').length,
-          pages:sidebar.querySelectorAll('nav button').length
+          pages:navBtns.length
         }
       })
       assert.ok(state.fits,JSON.stringify({height,...state}))
-      assert.ok(state.rows>0&&state.rows<19)
+      assert.ok(state.connAtBottom,'Log connected indicator should sit at bottom without refresh icon')
+      assert.ok(state.sameRow,'Log connected and Kintsugi build should sit on the same row')
+      assert.equal(state.rows,10)
       assert.equal(state.pages,7)
-      await p.locator('#allProjects').waitFor()
+      await p.locator('.moreProjects').waitFor()
     }
     await shot('sidebar')
-    await p.locator('aside .shortcut .tool').first().click()
+    await click('toggleProjects')
+    assert.equal(await p.locator('aside .shortcut').count(),19)
+    assert.equal(await p.locator('.moreProjects').textContent(),'Show less')
+    await p.locator('aside .shortcut').filter({hasText:'sample-long-project-15'}).locator('.pinProject').click()
+    await click('toggleProjects')
+    assert.equal(await p.locator('aside .shortcut').count(),10)
+    assert.match(await p.locator('aside .shortcut .projectName').first().textContent(),/sample-long-project-15/)
+    await p.reload()
+    await p.locator('aside .shortcut').first().waitFor()
+    assert.match(await p.locator('aside .shortcut .projectName').first().textContent(),/sample-long-project-15/)
+    await p.locator('aside .shortcut').filter({hasText:'sample-long-project-15'}).locator('.pinProject').click()
+    await p.locator('aside .shortcut').filter({hasText:'sample'}).first().locator('.launchWorkspace').click()
     assert.equal(await p.locator('#launch [name=cwd]').inputValue(),project)
     await click('chooseProject')
     await shot('chooser')
@@ -411,12 +428,20 @@ async function smoke() {
     await p.waitForFunction(()=>document.querySelector('.bar').offsetHeight===38)
     await checkCaption()
     assert.equal(await p.locator('.bar').evaluate(el=>getComputedStyle(el).webkitAppRegion),'drag')
-    assert.equal(await p.locator('.workspaceSelect').evaluate(el=>getComputedStyle(el).webkitAppRegion),'no-drag')
+    assert.equal(await p.locator('.workspaceTab').first().evaluate(el=>getComputedStyle(el).webkitAppRegion),'no-drag')
     assert.equal((await p.locator('.grid').boundingBox()).y,38)
     assert.ok((await p.locator('#workspace').boundingBox()).x>0)
     const liveProjects=p.locator('aside .liveWorkspace')
     assert.equal(await liveProjects.count(),1)
     assert.match(await liveProjects.first().getAttribute('title'),/sample · 3 running terminals/)
+    // Verify 5h + 7d usage bars render together in pane strip.
+    await p.evaluate(()=>{
+      const now=Date.now()
+      team.limits[team.slots[0]]={fiveHour:{left:82,reset:now+3600000,at:now},weekly:{left:64,reset:now+86400000,at:now}}
+      updateStrips(team)
+    })
+    assert.equal(await p.locator('[data-pane="0"] .limit .limitItem').count(),2)
+    assert.match(await p.locator('[data-pane="0"] .limit').textContent(),/5h 82%.*7d 64%/)
     await shot('embedded')
     await click('toggleSidebar')
     assert.equal(await p.locator('aside').isVisible(),false)
@@ -432,6 +457,7 @@ async function smoke() {
     assert.ok((await p.locator('#workspace').boundingBox()).x>0)
     console.log('PASS single-step launch, persistent sidebar collapse, full screen, immersive toolbar and restore')
     assert.equal(await p.locator('[data-action="requestReview"]').count(),0)
+    assert.equal(await p.locator('[data-action^="mail:"]').count(),0)
     await click('zoom:1')
     await click('sessions:1')
     await p.locator('#sessionMenu:popover-open').waitFor()
@@ -444,24 +470,11 @@ async function smoke() {
     assert.equal(await p.locator('#workspace article:visible').count(),1)
     await p.keyboard.press('Escape')
     assert.equal(await p.locator('#workspace article:visible').count(),3)
-    await click('mail:0')
-    await p.selectOption('#sendMail select','1')
-    await p.fill('#sendMail textarea','Check 日本語 <script>draft</script>')
-    await shot('message')
-    await p.click('#sendMail button')
-    assert.equal(await p.locator('[data-action="mail:1"]').innerText(),'1')
     await click('sessions:0')
     await click('attach:0,1')
     await p.locator('[data-pane="0"] #term1').waitFor()
     await p.locator('[data-pane="1"] #term0').waitFor()
-    await click('mail:0')
-    assert.equal(await p.locator('.mailHistory pre').textContent(),'Check 日本語 <script>draft</script>')
-    assert.equal(await p.locator('.mailHistory script').count(),0)
-    await click('replyMail:0')
-    assert.equal(await p.locator('#sendMail select').inputValue(),'0')
-    await click('close')
-    assert.ok(!(await p.locator('#term1 .xterm-rows').textContent()).includes('draft'))
-    console.log('PASS inline session switcher and addressed messages follow the session without terminal injection')
+    console.log('PASS inline session switcher swaps panes cleanly without send-message button')
     await click('sessions:0')
     await p.click('#newSession button')
     await p.locator('#term3 .xterm').waitFor()
@@ -495,6 +508,7 @@ async function smoke() {
       const buffer=teams.get(Number(id)).terms[1].buffer.active
       return Array.from({length:buffer.length},(_,i)=>buffer.getLine(i).translateToString()).join('').includes('BACKGROUND')
     },firstId)
+    assert.ok(await p.locator(`.workspaceTab[data-workspace-id="${firstId}"].working`).count()===1,'Background workspace tab should indicate active work')
     assert.ok(!(await p.locator('#term1 .xterm-rows').textContent()).includes('BACKGROUND'))
     await click('page:repositories')
     assert.equal(await p.locator('.registry .repoStatus.running').count(),2)
@@ -503,10 +517,46 @@ async function smoke() {
     await shot('open-projects')
     await p.locator('.registry').first().getByText('Return to workspace',{exact:true}).click()
     assert.equal(await p.evaluate(()=>teams.size),2)
-    assert.equal(await p.locator('.workspaceSelect').inputValue(),firstId)
+    assert.equal(await p.locator('.workspaceTab').count(),2)
+    assert.equal(await p.locator('.workspaceTab.active').getAttribute('data-workspace-id'),firstId)
+    // Open workspaces stay at the top of the left sidebar project list.
+    const topTwo=await p.locator('aside .shortcut .projectName').evaluateAll(els=>els.slice(0,2).map(e=>e.textContent))
+    assert.ok(topTwo.some(t=>t.includes('sample'))&&topTwo.some(t=>t.includes('sample-long-project-15')),JSON.stringify(topTwo))
     assert.equal(await p.locator('#workspace article:visible').count(),1)
     await p.locator('#term1 .xterm-rows').filter({hasText:'BACKGROUND'}).waitFor()
-    await p.selectOption('.workspaceSelect',secondId)
+    // Launch a generic quick PowerShell terminal tab and a Command Prompt tab alongside workspaces.
+    await click('quickTerminal:PowerShell')
+    await p.waitForFunction(()=>teams.size===3)
+    assert.equal(await p.locator('.workspaceTab.terminalTab').count(),1)
+    assert.equal(await liveProjects.count(),2)
+    const colors=await p.evaluate(()=>{
+      const ws=getComputedStyle(document.querySelector('.workspaceTab:not(.terminalTab)')).backgroundColor
+      const term=getComputedStyle(document.querySelector('.workspaceTab.terminalTab')).backgroundColor
+      return {ws,term}
+    })
+    assert.notEqual(colors.ws,colors.term)
+    await click('quickTermMenu')
+    await p.locator('#quickTermMenu:popover-open').waitFor()
+    await click('quickTerminal:Command Prompt')
+    await p.waitForFunction(()=>teams.size===4)
+    assert.equal(await p.locator('.workspaceTab.terminalTab').count(),2)
+    // Verify the + add workspace button sits right beside the last workspace tab (left-aligned with tabs).
+    const tabGap=await p.evaluate(()=>{
+      const tabs=[...document.querySelectorAll('.workspaceTab')]
+      const last=tabs.at(-1).getBoundingClientRect()
+      const add=document.querySelector('.bar [data-action=addWorkspace]').getBoundingClientRect()
+      return add.left-last.right
+    })
+    assert.ok(tabGap>=0&&tabGap<24,'Add workspace button should sit right beside the last tab, got gap '+tabGap)
+    // Close the inactive PowerShell tab directly from its tab close button without leaving Command Prompt.
+    const activeBeforeClose=await p.locator('.workspaceTab.active').getAttribute('data-workspace-id')
+    await p.locator('.workspaceTab.terminalTab:not(.active) .tabClose').click()
+    await p.waitForFunction(()=>teams.size===3)
+    assert.equal(await p.locator('.workspaceTab.active').getAttribute('data-workspace-id'),activeBeforeClose)
+    // Close the active Command Prompt tab directly via its tab close button.
+    await p.locator('.workspaceTab.active .tabClose').click()
+    await p.waitForFunction(()=>teams.size===2)
+    await p.locator(`.workspaceTab[data-workspace-id="${secondId}"] .tabSelect`).click()
     await click('stop')
     await p.waitForFunction(()=>teams.size===1)
     assert.equal(await liveProjects.count(),1)
@@ -514,7 +564,7 @@ async function smoke() {
     assert.equal(await p.locator('.registry .repoStatus').count(),1)
     await p.locator('.registry').filter({hasText:'sample-long-project-15'}).getByText('Open workspace',{exact:true}).waitFor()
     await click('page:workspace')
-    assert.equal(await p.locator('.workspaceSelect').inputValue(),firstId)
+    assert.equal(await p.locator('.workspaceTab.active').getAttribute('data-workspace-id'),firstId)
     await click('fullscreen')
     await p.locator('[data-action=home]:visible').waitFor()
     assert.equal((await windowState()).fullscreen,true)
@@ -569,6 +619,7 @@ async function smoke() {
       await p.locator('#launch label:has(input[value="'+layout+'"])').click()
       assert.equal(await p.locator('.paneChoice:visible').count(),count)
       await p.check('#launch [name=remember]')
+      if(layout==='single')await p.check('#launch [name=resume]')
       await shot('launch-'+layout)
       await p.click('#launch button.cta')
       await p.locator('.grid.'+layout+' .xterm').first().waitFor()
@@ -613,6 +664,7 @@ async function smoke() {
       await p.locator('main .hero').waitFor()
       await click('launch:0')
       assert.equal(await p.locator('#launch [name=layout]:checked').inputValue(),layout)
+      if(layout==='single')assert.equal(await p.locator('#launch [name=resume]').isChecked(),true)
       await click('close')
     }
     console.log('PASS standalone shell destination and remembered single, side by side, stacked and four-pane layouts')
@@ -654,9 +706,6 @@ async function smoke() {
     const sent=call(0,'send_message',{to:2,message:'Review branch X'})
     await click('sessions:0')
     await click('attach:0,1')
-    await click('mail:0')
-    assert.equal(await p.locator('.mailHistory pre').textContent(),'Review branch X')
-    await click('close')
     assert.equal(call(1,'get_messages')[0].id,sent.id)
     assert.equal(call(1,'get_messages').length,0)
     call(1,'send_message',{to:1,replyTo:sent.id,message:'Reviewed'})

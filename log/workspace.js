@@ -10,8 +10,8 @@ const tool=(name,description,properties={},required=[])=>({
   name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}
 })
 const tools=[
-  tool('list_sessions','Find your session ID and other running sessions in this workspace, including accounts and parked sessions. Use session IDs, never pane positions.'),
-  tool('send_message','Send to one other Kin inbox in this workspace. Include the branch, request and expected reply. For a reply use replyTo. Delivery does not mean the recipient has read it.',
+  tool('list_sessions','Find your session ID and other running sessions in this Kintsugi workspace, including accounts and parked sessions. Always use this instead of psmux/tmux or shell commands. Use session IDs, never pane positions.'),
+  tool('send_message','Send a message to one other agent pane Kin inbox in this Kintsugi workspace (use instead of psmux/tmux). Include the branch, request and expected reply. For a reply use replyTo. Delivery does not automatically start the recipient turn.',
     {to:session,message:string(20000),replyTo:session},['to','message']),
   tool('get_messages','Read your Kin inbox, newest last. Returns unread messages by default. Optionally wait up to 45 seconds for mail or include previously read messages.',
     {includeRead:{type:'boolean'},waitSeconds:{type:'integer',minimum:0,maximum:45}}),

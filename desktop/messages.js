@@ -5,8 +5,9 @@ function postMessageToSession(w,from,to,body,replyTo){
   if(!w.alive[from]||!w.alive[to]||from===to)throw Error('Choose another running session.')
   if(replyTo&&!w.messages.some(m=>m.id===replyTo&&m.to===from&&m.from===to))throw Error('Invalid reply recipient.')
   const message={id:w.messages.length+1,from,to,sender:sessionName(w,from),recipient:sessionName(w,to),
-    body,replyTo,time:Date.now(),read:false,agentRead:false}
+    body,replyTo,time:Date.now(),read:false,agentRead:false,prompted:false}
   w.messages.push(message)
+  updateStrips(w)
   return message
 }
 async function workspaceRequest(w,id,name,args){
@@ -27,6 +28,7 @@ async function workspaceRequest(w,id,name,args){
       }
       const messages=inbox()
       for(const m of messages)m.agentRead=true
+      if(messages.length)updateStrips(w)
       return messages.map(m=>({id:m.id,from:m.from+1,sender:m.sender,message:m.body,replyTo:m.replyTo,time:m.time}))
     }
     case 'send_message':{

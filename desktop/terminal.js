@@ -130,10 +130,11 @@ function renderPaneQuickSwitch(w=team){
     const name=w.providers[id]||'Pane '+(slot+1)
     const active=slot===w.zoom
     const busy=w.alive[id]&&(w.busyUntil?.[id]||0)>now
+    const awaiting=w.messages.filter(m=>m.to===id&&!m.agentRead).length
     const label=(slot+1)+' · '+name
-    const title='Switch maximised view to '+sessionName(w,id)+(busy?' · Working':'')
+    const title='Switch maximised view to '+sessionName(w,id)+(awaiting?' · '+awaiting+' awaiting message'+(awaiting===1?'':'s'):'')+(busy?' · Working':'')
     return `<button type="button" class="panePill${active?' active':''}${busy?' working':''}" data-action="zoomTo:${slot}" aria-pressed="${active}" title="${h(title)}">`+
-      `<span class="pillLabel">${h(label)}</span><i class="pillDot${w.alive[id]?' live':''}" aria-hidden="true"></i></button>`
+      `<span class="pillLabel">${h(label)}</span>${awaiting?`<span class="pillMail" aria-hidden="true">${awaiting}</span>`:''}<i class="pillDot${w.alive[id]?' live':''}" aria-hidden="true"></i></button>`
   }).join('')+tool('unzoom','small','Restore split view (Esc)')
 }
 function isWorkspaceWorking(w,now=Date.now()){
@@ -285,7 +286,7 @@ async function startTeam(values){
   w.root.innerHTML=`${workspaceBar(w)}
     <div class="grid ${layout}">${providers.map((name,i)=>`<article data-pane="${i}"><div class="strip">
     ${btn('sessions:'+i,'','switcher','Switch session in pane '+(i+1))}<span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
-    ${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
+    <button type="button" class="tool paneInbox" data-action="inbox:${i}" hidden aria-haspopup="true" aria-expanded="false"></button>${providers.length>1?tool('zoom:'+i,'expand','Maximise pane '+(i+1)):''}</div>
     <div class="terminal" id="term${i}"></div></article>`).join('')}
     ${['columns','trio','quad'].includes(layout)?'<div class="sizer vertical" data-dimension="width" role="separator" tabindex="0" aria-label="Left pane width" aria-orientation="vertical"></div>':''}
     ${['stacked','trio','quad'].includes(layout)?'<div class="sizer horizontal" data-dimension="height" role="separator" tabindex="0" aria-label="Top pane height"></div>':''}</div>`
@@ -453,15 +454,33 @@ function updateStrips(w){
       button.setAttribute('aria-expanded',String(slot===menuSlot&&w===team))
     }
     pane.querySelector('.state').textContent=w.alive[id]?'Running':'Exited'
+    const inboxBtn=pane.querySelector('.paneInbox')
+    if(inboxBtn){
+      const incoming=w.messages.filter(m=>m.to===id)
+      const awaiting=incoming.filter(m=>!m.agentRead).length
+      inboxBtn.hidden=!incoming.length
+      inboxBtn.classList.toggle('hasUnread',awaiting>0)
+      inboxBtn.innerHTML=icon('mail')+(awaiting?`<span class="inboxCount">${awaiting}</span>`:'')
+      inboxBtn.title=awaiting
+        ?`Inbox · ${name} · ${awaiting} message${awaiting===1?'':'s'} awaiting review`
+        :`Inbox · ${name} · ${incoming.length} message${incoming.length===1?'':'s'}`
+      inboxBtn.setAttribute('aria-label',inboxBtn.title)
+      inboxBtn.setAttribute('aria-expanded',String(slot===inboxSlot&&w===team))
+    }
   })
   if(w.zoom!==-1)renderPaneQuickSwitch(w)
+  if(w===team&&inboxSlot!==-1&&inboxMenu.matches(':popover-open'))paintInboxMenu(w,inboxSlot)
 }
 
-let menuSlot=-1, quickAnchor=null
+let menuSlot=-1, inboxSlot=-1, quickAnchor=null
 const menu=document.createElement('div')
 menu.id='sessionMenu'
 menu.popover='manual'
 document.body.append(menu)
+const inboxMenu=document.createElement('div')
+inboxMenu.id='inboxMenu'
+inboxMenu.popover='manual'
+document.body.append(inboxMenu)
 const quickMenu=document.createElement('div')
 quickMenu.id='quickTermMenu'
 quickMenu.popover='manual'
@@ -471,14 +490,91 @@ function closeMenu(){
   if(menuSlot!==-1)work.querySelectorAll('.switcher')[menuSlot]?.setAttribute('aria-expanded','false')
   menuSlot=-1
 }
+function closeInboxMenu(){
+  if(inboxMenu.matches(':popover-open'))inboxMenu.hidePopover()
+  if(inboxSlot!==-1)work.querySelectorAll('.paneInbox')[inboxSlot]?.setAttribute('aria-expanded','false')
+  inboxSlot=-1
+}
 function closeQuickMenu(){
   if(quickMenu.matches(':popover-open'))quickMenu.hidePopover()
   quickAnchor?.setAttribute('aria-expanded','false')
   quickAnchor=null
 }
+function formatInboxStamp(time){
+  const d=day(time)
+  return (d===today()?'Today':d)+' · '+clock(time)
+}
+function paintInboxMenu(w,slot){
+  const id=w.slots[slot]
+  const incoming=w.messages.filter(m=>m.to===id).slice().reverse()
+  const awaiting=incoming.filter(m=>!m.agentRead).length
+  const live=!!w.alive[id]
+  inboxMenu.innerHTML=`<div class="inboxHead"><strong>${icon('mail')}<span>Inbox · ${h(sessionName(w,id))}</span></strong>`+
+    `<span class="inboxSummary">${awaiting?awaiting+' awaiting':'All read'}</span></div>`+
+    `<div class="inboxList">${incoming.map(m=>{
+      const status=m.agentRead?['Read','read']:m.prompted?['Prompted','prompted']:['Awaiting','awaiting']
+      return `<article class="inboxItem ${status[1]}">
+        <div class="inboxMeta"><b>#${m.id}</b> <span>${h(m.sender)}</span><time>${h(formatInboxStamp(m.time))}</time><em class="inboxState ${status[1]}">${status[0]}</em></div>
+        <pre class="inboxPreview">${h(m.body.slice(0,400))}${m.body.length>400?'…':''}</pre>
+        <div class="inboxActions">
+          ${live?btn('promptMsg:'+slot+','+m.id,icon('send')+'Prompt agent to review','cta inboxWakeBtn'):''}
+          ${btn('copyMsg:'+slot+','+m.id,'Copy','link')}
+        </div>
+      </article>`
+    }).join('')||'<p class="muted inboxEmpty">No inbox messages for this pane yet.</p>'}</div>`
+}
+function openInboxMenu(slot){
+  if(inboxSlot===slot)return closeInboxMenu()
+  closeMenu()
+  closeQuickMenu()
+  closeInboxMenu()
+  const w=team
+  const anchor=work.querySelectorAll('.paneInbox')[slot]
+  if(!w||!anchor)return
+  paintInboxMenu(w,slot)
+  inboxSlot=slot
+  anchor.setAttribute('aria-expanded','true')
+  const rect=anchor.getBoundingClientRect()
+  const below=innerHeight-rect.bottom
+  inboxMenu.style.maxHeight=Math.min(460,Math.max(below,rect.top)-12)+'px'
+  inboxMenu.showPopover({source:anchor})
+  const left=Math.max(6,Math.min(rect.right-inboxMenu.offsetWidth,innerWidth-inboxMenu.offsetWidth-6))
+  const top=inboxMenu.offsetHeight+6<=below?rect.bottom+4:Math.max(6,rect.top-inboxMenu.offsetHeight-4)
+  inboxMenu.style.left=left+'px'
+  inboxMenu.style.top=top+'px'
+  inboxMenu.querySelector('button')?.focus()
+}
+function promptInboxMessage(slot,msgId){
+  const w=team
+  if(!w)return
+  const id=w.slots[slot]
+  const m=w.messages.find(item=>item.id===msgId&&item.to===id)
+  if(!m||!w.alive[id])return
+  const stamp=formatInboxStamp(m.time)
+  const prompt=hasTools(w,id)
+    ?`Check your Kin inbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
+    :`Message #${m.id} from ${m.sender} (${stamp}): ${m.body.replace(/\s+/g,' ').trim().slice(0,500)}`
+  m.prompted=true
+  m.read=true
+  closeInboxMenu()
+  updateStrips(w)
+  focusPane(slot)
+  kin.input(w.id,id,prompt)
+  setTimeout(()=>{if(w.alive[id])kin.input(w.id,id,'\r')},60)
+  toast(`Prompted ${sessionName(w,id)} to review message #${m.id}`)
+}
+async function copyInboxMessage(slot,msgId){
+  const w=team
+  const id=w?.slots[slot]
+  const m=w?.messages.find(item=>item.id===msgId&&item.to===id)
+  if(!m)return
+  await kin.copy(m.body)
+  toast(`Message #${m.id} copied`)
+}
 function openQuickMenu(anchor){
   if(quickAnchor===anchor)return closeQuickMenu()
   closeMenu()
+  closeInboxMenu()
   closeQuickMenu()
   quickMenu.innerHTML=quickShellNames.map(name=>
     btn('quickTerminal:'+name,icon('terminal')+'<span>'+h(name)+'</span>','quickChoice')
@@ -495,6 +591,7 @@ function openQuickMenu(anchor){
 }
 function dismissOutside(event){
   if(menuSlot!==-1&&!menu.contains(event.target)&&!event.target.closest('.switcher'))closeMenu()
+  if(inboxSlot!==-1&&!inboxMenu.contains(event.target)&&!event.target.closest('.paneInbox'))closeInboxMenu()
   if(quickAnchor&&!quickMenu.contains(event.target)&&!event.target.closest('[data-action=quickTermMenu]'))closeQuickMenu()
 }
 document.addEventListener('pointerdown',dismissOutside,true)
@@ -507,6 +604,14 @@ menu.addEventListener('keydown',event=>{
     anchor?.focus()
   }
 })
+inboxMenu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){
+    event.preventDefault()
+    const anchor=work.querySelectorAll('.paneInbox')[inboxSlot]
+    closeInboxMenu()
+    anchor?.focus()
+  }
+})
 quickMenu.addEventListener('keydown',event=>{
   if(event.key==='Escape'){
     event.preventDefault()
@@ -515,10 +620,11 @@ quickMenu.addEventListener('keydown',event=>{
     anchor?.focus()
   }
 })
-window.addEventListener('resize',()=>{closeMenu();closeQuickMenu()})
+window.addEventListener('resize',()=>{closeMenu();closeInboxMenu();closeQuickMenu()})
 function sessionMenu(slot){
   if(menuSlot===slot)return closeMenu()
   closeMenu()
+  closeInboxMenu()
   const w=team
   const current=w.slots[slot]
   const anchor=work.querySelectorAll('.switcher')[slot]
@@ -577,6 +683,7 @@ async function newSession(w,slot,command){
 }
 function attachSession(slot,id,w=team){
   closeMenu()
+  closeInboxMenu()
   const other=w.slots.indexOf(id)
   const old=w.slots[slot]
   w.boxes[old].remove()
@@ -613,6 +720,7 @@ function setFullscreen(value){
 function leaveWorkspace(){
   if(work.hidden)return
   closeMenu()
+  closeInboxMenu()
   closeQuickMenu()
   setFullscreen(false)
   work.hidden=true
@@ -621,6 +729,7 @@ function leaveWorkspace(){
 function resume(w=team,fullscreen=isFullscreen()){
   modal.close()
   closeMenu()
+  closeInboxMenu()
   closeQuickMenu()
   team=w
   page='workspace'
@@ -719,6 +828,9 @@ async function terminalAction(type,arg,button){
     case 'addWorkspace':return chooseWorkspace(isFullscreen())
     case 'resume':return resume(teams.get(Number(arg)))
     case 'sessions':return sessionMenu(Number(arg))
+    case 'inbox':return openInboxMenu(Number(arg))
+    case 'promptMsg':return promptInboxMessage(...arg.split(',').map(Number))
+    case 'copyMsg':return copyInboxMessage(...arg.split(',').map(Number))
     case 'attach':return attachSession(...arg.split(',').map(Number))
     case 'end':return endSession(...arg.split(',').map(Number))
     case 'zoom':return maximise(Number(arg))
@@ -834,7 +946,7 @@ work.addEventListener('focusin',e=>{
   if(pane&&!e.target.closest('button')&&Number(pane.dataset.pane)!==team.active)focusPane(Number(pane.dataset.pane))
 })
 document.addEventListener('keydown',e=>{
-  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||quickAnchor)return
+  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor)return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
   const {zoom}=team
   if(e.key==='Escape'&&(zoom!==-1||work.classList.contains('immersive'))){

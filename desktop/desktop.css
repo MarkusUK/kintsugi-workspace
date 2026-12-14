@@ -230,6 +230,8 @@ dialog .row input{margin:7px 0}
 .paneQuickSwitch .panePill:hover{background:#312a1f;color:var(--text)}
 .paneQuickSwitch .panePill.active{background:var(--accent);color:var(--on);font-weight:600}
 .paneQuickSwitch .pillLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.paneQuickSwitch .pillMail{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;border-radius:999px;font-size:10px;font-weight:700;background:#3a2f1d;color:var(--accent);border:1px solid #755c32}
+.paneQuickSwitch .panePill.active .pillMail{background:#21190d;color:var(--accent);border-color:#21190d}
 .paneQuickSwitch .pillDot{width:5px;height:5px;border-radius:50%;flex:none;background:#68635b}
 .paneQuickSwitch .pillDot.live{background:var(--green)}
 .paneQuickSwitch .panePill.active .pillDot.live{background:#1d5e37}
@@ -354,6 +356,10 @@ dialog .heading{overflow-wrap:anywhere}
 .strip .switcher{font-size:12px;gap:6px;min-width:0}
 .switcher span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .strip .tool{width:auto;gap:3px}
+.strip .paneInbox{height:21px;padding:0 6px;border-radius:5px;gap:4px;font-size:11px;font-weight:600;color:var(--muted)}
+.strip .paneInbox.hasUnread{background:#342a1b;border:1px solid #7c6338;color:var(--accent)}
+.strip .paneInbox.hasUnread:hover{background:#433520;border-color:var(--accent)}
+.strip .paneInbox .inboxCount{font-variant-numeric:tabular-nums;line-height:1}
 @container (width < 335px){.strip .state{display:none}.strip .switcher{margin-right:auto}}
 @container (width < 205px){.switcher .ico,.switcher span{display:none}}
 #sessionMenu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--panel);color:var(--text);width:340px;border:1px solid #645337;border-radius:9px;box-shadow:0 8px 20px #0009;font-size:13px}
@@ -364,6 +370,30 @@ dialog .heading{overflow-wrap:anywhere}
 #sessionMenu form{margin:4px 0 0;padding:6px 2px 2px;border-top:1px solid var(--line)}
 #sessionMenu select{padding:5px;margin:0}
 #sessionMenu form button{color:var(--accent)}
+#inboxMenu{position:fixed;inset:auto;margin:0;padding:0;background:linear-gradient(180deg,#221f1a,#181715);color:var(--text);width:min(390px,92vw);border:1px solid #6b5736;border-radius:11px;box-shadow:0 16px 42px #000b;font-size:13px;overflow:hidden}
+#inboxMenu:popover-open{display:flex;flex-direction:column}
+.inboxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:#1b1916}
+.inboxHead strong{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--accent);min-width:0}
+.inboxHead strong span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inboxHead .ico{width:15px;height:15px}
+.inboxSummary{font-size:11px;color:var(--muted);flex:none}
+.inboxList{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+.inboxItem{padding:10px;border-radius:8px;border:1px solid var(--line);background:#151412}
+.inboxItem.awaiting{border-color:#6b5736;background:#1e1b16}
+.inboxMeta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px}
+.inboxMeta b{color:var(--accent)}
+.inboxMeta span{color:var(--text);font-weight:600}
+.inboxMeta time{margin-left:auto;font-size:11px}
+.inboxState{font-size:10px;padding:1px 6px;border-radius:999px;font-style:normal}
+.inboxState.awaiting{background:#342a1b;color:var(--accent)}
+.inboxState.prompted{background:#182b33;color:#8be1f8}
+.inboxState.read{background:#1c2d23;color:var(--green)}
+.inboxPreview{margin:0 0 8px;padding:8px 9px;border-radius:6px;background:#10100f;border:1px solid #2b2926;color:#e8e2d6;font:12px/1.45 "Cascadia Mono",Consolas,monospace;max-height:92px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.inboxActions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.inboxWakeBtn{min-height:28px;padding:4px 10px;font-size:12px;gap:6px}
+.inboxWakeBtn .ico{width:13px;height:13px}
+.inboxActions .link{min-height:26px;padding:4px 8px;font-size:12px}
+.inboxEmpty{padding:14px 8px;text-align:center}
 #quickTermMenu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--panel);color:var(--text);min-width:175px;border:1px solid #3c6979;border-radius:9px;box-shadow:0 8px 20px #0009;font-size:13px}
 #quickTermMenu .quickChoice{width:100%;justify-content:flex-start;min-height:32px;padding:6px 10px;gap:8px;color:#cbeaf4}
 #quickTermMenu .quickChoice:hover{background:#1d3944;color:#8be1f8}

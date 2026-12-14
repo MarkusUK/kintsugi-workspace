@@ -30,7 +30,9 @@ test('agent setup is opt-in, preserves other instructions and backups, and can b
   assert.equal(fs.readFileSync(rules+'.bak','utf8'),'Prior')
   assert.equal(fs.readFileSync(rules+'.bak.1','utf8'),'Keep me')
   for(const file of [rules,path.join(secondCodex,'AGENTS.md'),path.join(dir,'.claude/CLAUDE.md'),path.join(dir,'.gemini/GEMINI.md'),path.join(dir,'.gemini/config/GEMINI.md')]){
-    assert.equal(fs.readFileSync(file,'utf8').split('## Local Activity Dashboard').length,2)
+    const text=fs.readFileSync(file,'utf8')
+    assert.equal(text.split('## Local Activity Dashboard').length,2)
+    assert.equal(text.split('## Workspace Coordination (Kin MCP)').length,2)
   }
   const mcp=JSON.parse(fs.readFileSync(agyMcp,'utf8'))
   assert.deepEqual(mcp.mcpServers.existing,{command:'echo'})

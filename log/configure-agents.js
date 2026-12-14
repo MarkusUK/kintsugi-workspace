@@ -5,9 +5,13 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const marker = '## Local Activity Dashboard (Kintsugi Log)';
+const logMarker = '## Local Activity Dashboard (Kintsugi Log)';
+const coordMarker = '## Workspace Coordination (Kin MCP)';
 const ruleFile = path.join(__dirname, 'agent-configs', 'GLOBAL_INSTRUCTIONS.md');
 const ruleBlock = fs.readFileSync(ruleFile, 'utf8').trim();
+const splitIdx = ruleBlock.indexOf(coordMarker);
+const logBlock = splitIdx === -1 ? ruleBlock : ruleBlock.slice(0, splitIdx).trim();
+const coordBlock = splitIdx === -1 ? '' : ruleBlock.slice(splitIdx).trim();
 const preview = process.argv.includes('--preview');
 
 function backupFile(target) {
@@ -35,22 +39,24 @@ const targets = [
 ];
 
 for (const target of targets) {
+  const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null;
+  const missing = [];
+  if (!existing || !existing.includes(logMarker)) missing.push(logBlock);
+  if (coordBlock && (!existing || !existing.includes(coordMarker))) missing.push(coordBlock);
   if (preview) {
-    const skip = fs.existsSync(target) && fs.readFileSync(target, 'utf8').includes(marker);
-    console.log(skip ? '[KEEP]' : '[ADD LOG RULE]', target);
+    console.log(missing.length ? '[ADD LOG RULE]' : '[KEEP]', target);
     continue;
   }
   const dir = path.dirname(target);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
-  if (fs.existsSync(target)) {
-    const existing = fs.readFileSync(target, 'utf8');
-    if (existing.includes(marker)) {
+  if (existing !== null) {
+    if (!missing.length) {
       console.log(`[SKIP] Already configured: ${target}`);
       continue;
     }
     const backup = backupFile(target);
-    fs.appendFileSync(target, `\n\n${ruleBlock}\n`, 'utf8');
+    fs.appendFileSync(target, `\n\n${missing.join('\n\n')}\n`, 'utf8');
     console.log(`[OK] Appended rule (backup at ${backup}): ${target}`);
   } else {
     fs.writeFileSync(target, `${ruleBlock}\n`, 'utf8');

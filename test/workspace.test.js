@@ -64,6 +64,18 @@ test('five hour and weekly readings include fresh Codex percentages for the chos
     fiveHour:null,
     weekly:{left:75,reset:reset7d,at:older}
   })
+  // Resumed sessions live under their original creation date folder and must still be found past empty idle rollouts.
+  const homeResumed=fixture(t)
+  const resumedDir=path.join(homeResumed,'sessions','2025','01','10')
+  const todayDir=path.join(homeResumed,'sessions',...stamp.slice(0,10).split('-'))
+  fs.mkdirSync(resumedDir,{recursive:true})
+  fs.mkdirSync(todayDir,{recursive:true})
+  fs.writeFileSync(path.join(resumedDir,'rollout-resumed.jsonl'),record(15,300,reset5h,{used_percent:40,window_minutes:10080,resets_at:reset7d/1000}))
+  for(let i=0;i<10;i++)fs.writeFileSync(path.join(todayDir,`rollout-idle-${i}.jsonl`),'{"type":"session_meta"}\n')
+  assert.deepEqual(await usage(homeResumed,now),{
+    fiveHour:{left:85,reset:reset5h,at:now},
+    weekly:{left:60,reset:reset7d,at:now}
+  })
   assert.equal(latestLimit(record(101),now),null)
   assert.equal(latestLimit(record(30,300,reset5h),reset5h),null)
 })

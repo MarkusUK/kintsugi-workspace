@@ -44,26 +44,26 @@ function latestLimit(text, now) {
   return fiveHour || weekly ? { fiveHour, weekly } : null
 }
 
-async function usage(home, now = Date.now()) {
-  const dates = new Set()
-  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
-    const d = new Date(now - dayOffset * 86400000)
-    dates.add(d.toISOString().slice(0, 10).replaceAll('-', '/'))
-    dates.add([d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('/'))
-  }
-  const files = []
-  const cutoff = now - 7 * 86400000
-  for (const date of dates) {
-    const dir = path.join(home, 'sessions', date)
-    for (const file of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      if (!file.isFile() || !/^rollout-.*\.jsonl$/.test(file.name)) continue
-      const name = path.join(dir, file.name)
-      const stat = await fs.stat(name).catch(() => null)
-      if (stat && stat.mtimeMs >= cutoff) files.push({ name, stat })
+async function recentRollouts(root, cutoff, depth = 0, out = []) {
+  if (depth > 4) return out
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const full = path.join(root, entry.name)
+    if (entry.isDirectory()) {
+      await recentRollouts(full, cutoff, depth + 1, out)
+    } else if (entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
+      const stat = await fs.stat(full).catch(() => null)
+      if (stat && stat.mtimeMs >= cutoff) out.push({ name: full, stat })
     }
   }
+  return out
+}
+
+async function usage(home, now = Date.now()) {
+  const cutoff = now - 7 * 86400000
+  const files = await recentRollouts(path.join(home, 'sessions'), cutoff)
   let fiveHour = null, weekly = null
-  for (const { name, stat } of files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).slice(0, 8)) {
+  for (const { name, stat } of files.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).slice(0, 30)) {
     if (fiveHour && weekly && stat.mtimeMs < Math.min(fiveHour.at, weekly.at)) break
     const fd = await fs.open(name, 'r').catch(() => null)
     if (!fd) continue

@@ -410,6 +410,13 @@ function installTerminal(workspace,i,box){
     workspace.pending[i]=[]
 }
 
+function formatReset(stamp,includeDate=false){
+  if(!stamp)return ''
+  const d=new Date(stamp)
+  const sameDay=day(stamp)===today()
+  if(!includeDate&&sameDay)return clock(stamp)
+  return d.toLocaleDateString(undefined,{day:'numeric',month:'short'})+' '+clock(stamp)
+}
 function paintLimit(w,slot,pane){
   const id=w.slots[slot],meter=pane.querySelector('.limit')
   const limit=w.limits[id]
@@ -421,12 +428,14 @@ function paintLimit(w,slot,pane){
   if(meter.hidden)return
   const parts=[], items=[]
   if(five){
+    const resetText=formatReset(five.reset,false)
     parts.push('5h: '+five.left+'% left'+(five.reset?' · resets '+new Date(five.reset).toLocaleString():'')+' (read '+clock(five.at)+')')
-    items.push('<span class="limitItem"><span>5h '+five.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+five.left+'"></meter></span>')
+    items.push('<span class="limitItem"><span>5h '+five.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+five.left+'"></meter>'+(resetText?'<span class="limitReset">'+h(resetText)+'</span>':'')+'</span>')
   }
   if(week){
+    const resetText=formatReset(week.reset,true)
     parts.push('7d: '+week.left+'% left'+(week.reset?' · resets '+new Date(week.reset).toLocaleString():'')+' (read '+clock(week.at)+')')
-    items.push('<span class="limitItem"><span>7d '+week.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+week.left+'"></meter></span>')
+    items.push('<span class="limitItem"><span>7d '+week.left+'%</span><meter min="0" max="100" low="15" high="35" optimum="100" value="'+week.left+'"></meter>'+(resetText?'<span class="limitReset">'+h(resetText)+'</span>':'')+'</span>')
   }
   const heading=limit.provider?(limit.group?limit.provider+' ('+limit.group+')':limit.provider):'Codex usage'
   const extra=Array.isArray(limit.groups)&&limit.groups.length>1?

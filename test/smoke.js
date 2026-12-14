@@ -470,6 +470,7 @@ async function smoke() {
       updateStrips(team)
     })
     assert.equal(await p.locator('[data-pane="0"] .limit .limitItem').count(),2)
+    assert.equal(await p.locator('[data-pane="0"] .limit .limitReset').count(),2)
     assert.match(await p.locator('[data-pane="0"] .limit').textContent(),/5h 82%.*7d 64%/)
     await shot('embedded')
     await click('toggleSidebar')

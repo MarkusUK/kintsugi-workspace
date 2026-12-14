@@ -32,6 +32,8 @@ if not exist "%CODEX_HOME%" mkdir "%CODEX_HOME%"
 codex login
 ```
 
+5. *(Recommended for automatic activity logging)* Run `npm.cmd run setup -- --apply` in the checkout to install the global `klog` / `kintsugi-mcp` commands, add the logging instructions for Claude, Codex, Gemini, and Antigravity (`~/.gemini/config/GEMINI.md`), and register the `kintsugi-log` MCP server in Antigravity (`~/.gemini/config/mcp_config.json`). Restart any open agent panes afterwards.
+
 To update later, finish any running work, choose **Quit Kintsugi** from the tray, then run `git pull --ff-only` and `npm.cmd ci` in the checkout. Reopen Kin from Start. If you separately installed the Log commands, run `npm.cmd run setup -- --migrate` to update that copy as well.
 
 ## Launching and using Kin

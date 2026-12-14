@@ -17,11 +17,21 @@ function backupFile(target) {
   return backup;
 }
 
+const home = os.homedir();
+const codexHomes = new Set([path.join(home, '.codex')]);
+try {
+  for (const entry of fs.readdirSync(home, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^\.codex(?:[-_.][\w.-]+)?$/i.test(entry.name)) {
+      codexHomes.add(path.join(home, entry.name));
+    }
+  }
+} catch {}
+
 const targets = [
-  path.join(os.homedir(), '.claude', 'CLAUDE.md'),
-  path.join(os.homedir(), '.gemini', 'GEMINI.md'),
-  path.join(os.homedir(), '.gemini', 'config', 'GEMINI.md'),
-  path.join(os.homedir(), '.codex', 'AGENTS.md')
+  path.join(home, '.claude', 'CLAUDE.md'),
+  path.join(home, '.gemini', 'GEMINI.md'),
+  path.join(home, '.gemini', 'config', 'GEMINI.md'),
+  ...[...codexHomes].sort().map(dir => path.join(dir, 'AGENTS.md'))
 ];
 
 for (const target of targets) {

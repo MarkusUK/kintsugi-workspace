@@ -38,8 +38,9 @@ function install() {
     if (pkg.name !== 'kintsugi-log') throw Error('Unexpected Log package.')
     npm('install','--global',path.join(temp,pkg.filename))
     if (fs.lstatSync(location).isSymbolicLink()) throw Error('The global installation is still linked.')
+    const normalize = file => fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
     for (const file of ['bin/klog.js','mcp-server.js','server.js','entries.js','workspace.js','hooks/hook-bridge.js']) {
-      if (!fs.readFileSync(path.join(dir,file)).equals(fs.readFileSync(path.join(location,file)))) {
+      if (normalize(path.join(dir,file)) !== normalize(path.join(location,file))) {
         throw Error('Failed to verify ' + file)
       }
     }

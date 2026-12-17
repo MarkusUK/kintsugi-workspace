@@ -16,3 +16,6 @@ out/
 coverage/
 Thumbs.db
 .DS_Store
+
+# Dev Hub QA upload state (written by /qa-generate --upload)
+qa/qa-plan.devhub.json

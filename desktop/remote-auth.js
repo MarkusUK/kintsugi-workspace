@@ -1,11 +1,33 @@
 'use strict'
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
 
 const COOKIE_NAME = 'kin_remote_session'
 const PAIR_TTL_MS = 2 * 60 * 1000
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+
+const REMOTE_ACCENTS = {
+  jade: {
+    id: 'jade', name: 'Jade / Cyan',
+    accent: '#67d5c2', chip: '#17302c', line: '#2d5750',
+    bg: '#101517', surface: '#151c1f', on: '#0a1816',
+    cursor: '#67d5c2', selection: '#2b7a6d99'
+  },
+  indigo: {
+    id: 'indigo', name: 'Indigo',
+    accent: '#90a8ff', chip: '#1c243b', line: '#38466e',
+    bg: '#111319', surface: '#171a23', on: '#0d1120',
+    cursor: '#90a8ff', selection: '#4458a899'
+  },
+  vermilion: {
+    id: 'vermilion', name: 'Vermilion / Shu',
+    accent: '#f08c6c', chip: '#341f19', line: '#683b2e',
+    bg: '#161110', surface: '#1e1614', on: '#21100b',
+    cursor: '#f08c6c', selection: '#9e472f99'
+  }
+}
 
 function sha256(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex')
@@ -64,14 +86,24 @@ function labelFromUserAgent(ua = '') {
   return 'Remote device'
 }
 
+function defaultHostLabel() {
+  return String(os.hostname() || 'Remote PC').trim().slice(0, 32) || 'Remote PC'
+}
+
 function createRemoteAuth(filePath) {
-  let config = { enabled: false, port: 4790, devices: [] }
+  let config = { enabled: false, port: 4790, hostLabel: defaultHostLabel(), accent: 'jade', devices: [] }
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     if (parsed && typeof parsed === 'object') {
       config.enabled = parsed.enabled === true
       const p = Number(parsed.port)
       if (Number.isInteger(p) && p >= 1024 && p <= 65535) config.port = p
+      if (typeof parsed.hostLabel === 'string' && parsed.hostLabel.trim()) {
+        config.hostLabel = parsed.hostLabel.trim().slice(0, 32)
+      }
+      if (typeof parsed.accent === 'string' && Object.hasOwn(REMOTE_ACCENTS, parsed.accent)) {
+        config.accent = parsed.accent
+      }
       if (Array.isArray(parsed.devices)) {
         config.devices = parsed.devices.filter(d =>
           d && typeof d.id === 'string' && typeof d.tokenHash === 'string'
@@ -108,6 +140,19 @@ function createRemoteAuth(filePath) {
     const n = Number(port)
     if (!Number.isInteger(n) || n < 1024 || n > 65535) throw Error('Choose a port between 1024 and 65535.')
     config.port = n
+    persist()
+    return settings()
+  }
+
+  function setAppearance({ hostLabel, accent } = {}) {
+    if (typeof hostLabel === 'string') {
+      const cleaned = hostLabel.trim().slice(0, 32)
+      config.hostLabel = cleaned || defaultHostLabel()
+    }
+    if (typeof accent === 'string') {
+      if (!Object.hasOwn(REMOTE_ACCENTS, accent)) throw Error('Choose a valid Remote accent theme.')
+      config.accent = accent
+    }
     persist()
     return settings()
   }
@@ -236,9 +281,14 @@ function createRemoteAuth(filePath) {
   }
 
   function settings() {
+    const theme = REMOTE_ACCENTS[config.accent] || REMOTE_ACCENTS.jade
     return {
       enabled: config.enabled,
       port: config.port,
+      hostLabel: config.hostLabel || defaultHostLabel(),
+      accent: theme.id,
+      theme,
+      accents: Object.values(REMOTE_ACCENTS).map(({ id, name, accent }) => ({ id, name, accent })),
       devices: listDevices()
     }
   }
@@ -269,6 +319,7 @@ function createRemoteAuth(filePath) {
     settings,
     setEnabled,
     setPort,
+    setAppearance,
     createPairing,
     redeemPairing,
     verifyToken,
@@ -281,4 +332,4 @@ function createRemoteAuth(filePath) {
   }
 }
 
-module.exports = { createRemoteAuth, parseCookies, labelFromUserAgent }
+module.exports = { createRemoteAuth, parseCookies, labelFromUserAgent, REMOTE_ACCENTS }

@@ -70,6 +70,18 @@ form.addEventListener('submit', event => {
 
 const params = new URLSearchParams(location.search)
 const qrToken = params.get('pair')
+fetch('/api/remote/session').then(r => r.json()).then(info => {
+  const host = info?.remoteHost
+  if (!host) return
+  const t = host.theme || {}
+  if (t.accent) document.documentElement.style.setProperty('--accent', t.accent)
+  if (t.chip) document.documentElement.style.setProperty('--chip', t.chip)
+  if (t.line) document.documentElement.style.setProperty('--line', t.line)
+  if (t.on) document.documentElement.style.setProperty('--on', t.on)
+  const h1 = document.querySelector('.pairBrand h1')
+  if (h1 && host.label) h1.textContent = host.label + ' · Kintsugi'
+  document.title = `Pair · ${host.label || 'Kintsugi Remote'}`
+}).catch(() => {})
 if (qrToken) {
   // Strip one-time token from address bar right away so it doesn't sit in browser history.
   try { history.replaceState({}, '', '/') } catch {}

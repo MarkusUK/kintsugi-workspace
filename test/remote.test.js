@@ -296,6 +296,21 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   assert.equal(httpInputRes.status, 200)
   assert.ok(fakePty.spawned[0].writes.includes('http fallback input\r'))
 
+  // Remote appearance (hostLabel + accent theme) tints /remote/icon.svg and /api/fs/list browses PC folders
+  auth.setAppearance({ hostLabel: '4090 PC', accent: 'jade' })
+  const iconSvg = await fetch(baseUrl + '/remote/icon.svg').then(r => r.text())
+  assert.match(iconSvg, /#67d5c2/)
+  assert.equal((await fetch(baseUrl + '/api/fs/list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401)
+  fs.mkdirSync(path.join(repoDir, '.git'))
+  const fsRes = await fetch(baseUrl + '/api/fs/list', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dir })
+  })
+  assert.equal(fsRes.status, 200)
+  const fsBody = await fsRes.json()
+  assert.ok(fsBody.folders.some(f => f.name === 'project' && f.isGit === true))
+
   // Local Whisper voice endpoints require auth and pass prompt + audio bytes cleanly
   assert.equal((await fetch(baseUrl + '/api/voice/status')).status, 401)
   const vStatus = await fetch(baseUrl + '/api/voice/status', { headers: { Cookie: cookieHeader } }).then(r => r.json())

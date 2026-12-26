@@ -179,6 +179,25 @@
         </div>
       </div>
 
+      <form id="remoteAppearanceForm" class="remoteAppearanceRow">
+        <label class="whisperInlineField">PC display name
+          <input type="text" name="hostLabel" maxlength="32" value="${h(s.hostLabel || '')}" placeholder="e.g. 4090 PC">
+        </label>
+        <div class="remoteAccentPicker" role="radiogroup" aria-label="Remote accent theme">
+          <span>Remote theme</span>
+          ${(s.accents || [
+            { id: 'jade', name: 'Jade / Cyan', accent: '#67d5c2' },
+            { id: 'indigo', name: 'Indigo', accent: '#90a8ff' },
+            { id: 'vermilion', name: 'Vermilion / Shu', accent: '#f08c6c' }
+          ]).map(a => `<label class="accentSwatch${s.accent === a.id ? ' active' : ''}">
+            <input type="radio" name="accent" value="${h(a.id)}" ${s.accent === a.id ? 'checked' : ''}>
+            <i style="background:${h(a.accent)}"></i>
+            <span>${h(a.name)}</span>
+          </label>`).join('')}
+        </div>
+        <button type="submit" class="plain">Save appearance</button>
+      </form>
+
       <div class="remoteTailscaleBox">
         <div class="scope">
           <div>
@@ -306,6 +325,18 @@
   })
 
   document.addEventListener('submit', event => {
+    if (event.target.id === 'remoteAppearanceForm') {
+      event.preventDefault()
+      event.stopPropagation()
+      const hostLabel = event.target.elements.hostLabel.value
+      const accent = event.target.elements.accent.value
+      kin.remoteAppearance({ hostLabel, accent }).then(next => {
+        remoteState = next
+        paintRemotePanel()
+        toast(`Remote appearance updated (${next.hostLabel} · ${next.theme?.name || next.accent})`)
+      }).catch(report)
+      return
+    }
     if (event.target.id !== 'remotePortForm') return
     event.preventDefault()
     event.stopPropagation()

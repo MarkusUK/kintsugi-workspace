@@ -366,6 +366,10 @@ async function buildRemoteStatus() {
     enabled: cfg.enabled,
     running: srv.running,
     port: cfg.port,
+    hostLabel: cfg.hostLabel,
+    accent: cfg.accent,
+    theme: cfg.theme,
+    accents: cfg.accents,
     address: srv.address || `http://127.0.0.1:${cfg.port}`,
     connectedClients: srv.connectedClients,
     activeDevices: srv.activeDevices,
@@ -388,6 +392,12 @@ handle('remote:port', async port => {
   if (remoteAuth.settings().enabled) {
     await remoteServer.start(remoteAuth.settings().port)
   }
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:appearance', async patch => {
+  remoteAuth.setAppearance(patch)
+  remoteServer.notifyRemoteMetaChanged()
   send('remote:changed')
   return buildRemoteStatus()
 })

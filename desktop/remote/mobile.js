@@ -347,24 +347,78 @@
     }).join('')
   }
 
+  function hostLabelText() {
+    return window.kinRemote?.host?.label || 'Remote PC'
+  }
+
+  function injectRemoteHostChrome() {
+    const label = hostLabelText()
+    // 1. Sidebar host pill right under the Kintsugi logo
+    const sidebarHead = document.querySelector('aside .sidebarHead')
+    if (sidebarHead) {
+      let tag = sidebarHead.parentElement.querySelector('.remoteSidebarBanner')
+      if (!tag) {
+        tag = document.createElement('div')
+        tag.className = 'remoteSidebarBanner'
+        sidebarHead.after(tag)
+      }
+      const next = `<i></i><span>${h(label)}</span><em>Remote</em>`
+      if (tag.dataset.lastHtml !== next) {
+        tag.dataset.lastHtml = next
+        tag.innerHTML = next
+      }
+    }
+
+    // 2. Workspace top bar host pill (visible even when sidebar is collapsed or fullscreen)
+    const wsBar = document.querySelector('#workspace .bar')
+    if (wsBar) {
+      let pill = wsBar.querySelector('.remoteBarHostPill')
+      if (!pill) {
+        pill = document.createElement('span')
+        pill.className = 'remoteBarHostPill'
+        const tabs = wsBar.querySelector('.workspaceTabs')
+        if (tabs) tabs.before(pill)
+        else wsBar.prepend(pill)
+      }
+      const next = `<i></i><span>${h(label)}</span>`
+      if (pill.dataset.lastHtml !== next) {
+        pill.dataset.lastHtml = next
+        pill.innerHTML = next
+        pill.title = 'Connected to remote PC: ' + label
+      }
+    }
+  }
+
   function injectRemoteFooter() {
     const foot = document.querySelector('aside .sidebarFoot')
     const aside = foot?.parentElement
-    if (!foot || !aside || aside.querySelector('.remoteFooterStrip')) return
+    if (!foot || !aside) return
     const state = window.kinRemote?.state || 'connected'
-    const strip = document.createElement('div')
-    strip.className = 'remoteFooterStrip'
-    const pill = document.createElement('span')
-    pill.className = 'remoteBadge ' + state
-    pill.id = 'remoteConnBadge'
-    pill.innerHTML = `<i></i><span>${state === 'connected' ? 'PC live' : state}</span>`
-    const logoutBtn = document.createElement('button')
-    logoutBtn.type = 'button'
-    logoutBtn.className = 'link remoteLogoutBtn'
-    logoutBtn.textContent = 'Sign out'
-    logoutBtn.onclick = () => window.kinRemote?.logout()
-    strip.append(pill, logoutBtn)
-    foot.before(strip)
+    const label = hostLabelText()
+    let strip = aside.querySelector('.remoteFooterStrip')
+    if (!strip) {
+      strip = document.createElement('div')
+      strip.className = 'remoteFooterStrip'
+      const pill = document.createElement('span')
+      pill.className = 'remoteBadge ' + state
+      pill.id = 'remoteConnBadge'
+      const logoutBtn = document.createElement('button')
+      logoutBtn.type = 'button'
+      logoutBtn.className = 'link remoteLogoutBtn'
+      logoutBtn.textContent = 'Sign out'
+      logoutBtn.onclick = () => window.kinRemote?.logout()
+      strip.append(pill, logoutBtn)
+      foot.before(strip)
+    }
+    const badge = strip.querySelector('#remoteConnBadge')
+    if (badge) {
+      badge.className = 'remoteBadge ' + state
+      const html = `<i></i><span>${h(state === 'connected' ? label : state)}</span>`
+      if (badge.dataset.lastHtml !== html) {
+        badge.dataset.lastHtml = html
+        badge.innerHTML = html
+      }
+    }
   }
 
   // Keep mobile workspace pinned cleanly to the visible area above iOS/Android soft keyboards
@@ -428,6 +482,24 @@
     }
   })
 
+  window.addEventListener('kin:remote-meta', () => {
+    scheduleChromeSync()
+    const t = window.kinRemote?.host?.theme
+    if (t && typeof teams !== 'undefined') {
+      for (const w of teams.values()) {
+        for (const term of w.terms || []) {
+          if (term?.options?.theme) {
+            term.options.theme = {
+              ...term.options.theme,
+              cursor: t.cursor || t.accent || '#67d5c2',
+              selectionBackground: t.selection || '#2b7a6d99'
+            }
+          }
+        }
+      }
+    }
+  })
+
   let chromeTimer = null
   const shellEl = document.getElementById('shell')
   const observerOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] }
@@ -436,6 +508,7 @@
     observer.disconnect()
     try {
       renderMobileNav()
+      injectRemoteHostChrome()
       injectRemoteFooter()
       ensureMobileWorkspaceChrome()
     } finally {

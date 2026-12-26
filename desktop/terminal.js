@@ -364,7 +364,9 @@ function installTerminal(workspace,i,box){
           kin.openLink(uri).catch(report)
         }
       },
-      theme:{background:'#000000',black:'#000000',foreground:'#f4efe6',cursor:'#e7bf78',selectionBackground:'#85663799',
+      theme:{background:'#000000',black:'#000000',foreground:'#f4efe6',
+        cursor:colors.getPropertyValue('--remote-cursor').trim()||'#e7bf78',
+        selectionBackground:colors.getPropertyValue('--remote-selection').trim()||'#85663799',
         scrollbarSliderBackground:colors.getPropertyValue('--scroll-rest').trim(),
         scrollbarSliderHoverBackground:colors.getPropertyValue('--scroll-hover').trim(),
         scrollbarSliderActiveBackground:colors.getPropertyValue('--scroll-active').trim()}

@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('kin', {
   remoteStatus: call('remote:status'),
   remoteToggle: call('remote:toggle'),
   remotePort: call('remote:port'),
+  remoteAppearance: call('remote:appearance'),
   remotePair: call('remote:pair'),
   remoteRevoke: call('remote:revoke'),
   remoteRevokeAll: call('remote:revokeAll'),

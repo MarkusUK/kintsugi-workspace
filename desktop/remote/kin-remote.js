@@ -26,6 +26,197 @@ if ('serviceWorker' in navigator) {
   let reconnectTimer = null
   let pingTimer = null
   let deviceInfo = null
+  let remoteHostInfo = {
+    label: 'Remote PC',
+    accent: 'jade',
+    theme: {
+      id: 'jade', name: 'Jade / Cyan',
+      accent: '#67d5c2', chip: '#17302c', line: '#2d5750',
+      bg: '#101517', surface: '#151c1f', on: '#0a1816',
+      cursor: '#67d5c2', selection: '#2b7a6d99'
+    }
+  }
+
+  function applyRemoteTheme(meta) {
+    if (meta && typeof meta === 'object') {
+      remoteHostInfo = {
+        label: meta.label || remoteHostInfo.label,
+        accent: meta.accent || remoteHostInfo.accent,
+        theme: meta.theme || remoteHostInfo.theme
+      }
+    }
+    const t = remoteHostInfo.theme || {}
+    const root = document.documentElement
+    root.dataset.remoteAccent = remoteHostInfo.accent || 'jade'
+    if (t.accent) {
+      root.style.setProperty('--accent', t.accent)
+      root.style.setProperty('--remote-accent', t.accent)
+      root.style.setProperty('--scroll-active', t.accent)
+      root.style.setProperty('--scroll-hover', t.accent)
+    }
+    if (t.chip) root.style.setProperty('--chip', t.chip)
+    if (t.line) {
+      root.style.setProperty('--line', t.line)
+      root.style.setProperty('--remote-line', t.line)
+    }
+    if (t.bg) {
+      root.style.setProperty('--bg', t.bg)
+      root.style.setProperty('--remote-bg', t.bg)
+    }
+    if (t.surface) {
+      root.style.setProperty('--panel', t.surface)
+      root.style.setProperty('--remote-surface', t.surface)
+    }
+    if (t.on) root.style.setProperty('--on', t.on)
+    if (t.cursor) root.style.setProperty('--remote-cursor', t.cursor)
+    if (t.selection) root.style.setProperty('--remote-selection', t.selection)
+    document.title = `[${remoteHostInfo.label}] Kintsugi`
+    const fav = document.querySelector('link[rel="icon"]')
+    if (fav) fav.href = `/remote/icon.svg?v=${encodeURIComponent(remoteHostInfo.accent || 'jade')}`
+    const themeMeta = document.querySelector('meta[name="theme-color"]')
+    if (themeMeta && t.surface) themeMeta.content = t.surface
+    window.dispatchEvent(new CustomEvent('kin:remote-meta', { detail: remoteHostInfo }))
+  }
+  applyRemoteTheme(remoteHostInfo)
+
+  function openRemoteFolderBrowser() {
+    return new Promise(resolve => {
+      let box = document.getElementById('folderBrowserDialog')
+      if (!box) {
+        box = document.createElement('dialog')
+        box.id = 'folderBrowserDialog'
+        box.className = 'kinConfirm folderBrowserDialog'
+        box.setAttribute('aria-labelledby', 'fb-title')
+        document.body.append(box)
+      }
+      let settled = false
+      let currentPath = ''
+      let parentPath = null
+      let allFolders = []
+      let roots = []
+
+      const done = value => {
+        if (settled) return
+        settled = true
+        box.oncancel = null
+        if (box.open) box.close()
+        resolve(value || '')
+      }
+      const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+
+      box.innerHTML = `
+        <div class="confirmHead fbHead">
+          <span class="confirmIcon">${typeof icon === 'function' ? icon('folder') : ''}</span>
+          <div class="confirmTitleWrap">
+            <h2 id="fb-title">Browse ${esc(remoteHostInfo.label)} folders</h2>
+            <span class="confirmBadge">Remote PC filesystem</span>
+          </div>
+          <button type="button" class="tool confirmDismiss" id="fbClose" title="Close" aria-label="Close">${typeof icon === 'function' ? icon('close') : '×'}</button>
+        </div>
+        <div id="fbRoots" class="fbRoots"></div>
+        <form id="fbPathForm" class="fbPathForm">
+          <button type="button" class="plain fbUpBtn" id="fbUp" disabled title="Parent folder">↑ Up</button>
+          <input type="text" id="fbPathInput" spellcheck="false" autocomplete="off" placeholder="C:\\GitHub">
+          <button type="submit" class="plain">Go</button>
+        </form>
+        <div class="fbFilterRow">
+          <input type="search" id="fbFilter" placeholder="Filter folders in current directory…" aria-label="Filter folders">
+          <span id="fbCount" class="muted"></span>
+        </div>
+        <p id="fbError" class="fbError" role="alert"></p>
+        <div id="fbList" class="fbList"><p class="muted">Loading folders…</p></div>
+        <div class="actions confirmActions fbActions">
+          <button type="button" class="plain" id="fbCancel">Cancel</button>
+          <button type="button" class="cta" id="fbSelectCurrent">Select this folder</button>
+        </div>`
+
+      const rootsEl = box.querySelector('#fbRoots')
+      const pathInput = box.querySelector('#fbPathInput')
+      const upBtn = box.querySelector('#fbUp')
+      const filterInput = box.querySelector('#fbFilter')
+      const countEl = box.querySelector('#fbCount')
+      const errEl = box.querySelector('#fbError')
+      const listEl = box.querySelector('#fbList')
+      const selectCurBtn = box.querySelector('#fbSelectCurrent')
+
+      function renderFolders() {
+        const q = filterInput.value.trim().toLowerCase()
+        const matches = q ? allFolders.filter(f => f.name.toLowerCase().includes(q)) : allFolders
+        countEl.textContent = matches.length + ' folder' + (matches.length === 1 ? '' : 's')
+        if (!matches.length) {
+          listEl.innerHTML = `<p class="muted fbEmpty">${q ? 'No folders match that filter.' : 'No subfolders here — click Select this folder to choose the current path.'}</p>`
+          return
+        }
+        listEl.innerHTML = matches.map((f, idx) => `
+          <div class="fbRow">
+            <button type="button" class="fbOpenBtn" data-fb-open="${idx}" title="${esc(f.path)}">
+              <span class="fbIco">${typeof icon === 'function' ? icon('folder') : ''}</span>
+              <span class="fbName">${esc(f.name)}</span>
+              ${f.isGit ? '<span class="fbGitBadge">Git</span>' : ''}
+            </button>
+            <button type="button" class="plain fbPickBtn" data-fb-pick="${idx}">Select</button>
+          </div>`).join('')
+        listEl.querySelectorAll('[data-fb-open]').forEach(btn => {
+          btn.onclick = () => loadDir(matches[Number(btn.dataset.fbOpen)].path)
+        })
+        listEl.querySelectorAll('[data-fb-pick]').forEach(btn => {
+          btn.onclick = () => done(matches[Number(btn.dataset.fbPick)].path)
+        })
+      }
+
+      function renderRoots() {
+        rootsEl.innerHTML = roots.map((r, idx) => `
+          <button type="button" class="fbRootChip${currentPath.toLowerCase() === r.path.toLowerCase() ? ' active' : ''}" data-fb-root="${idx}" title="${esc(r.path)}">${esc(r.label)}</button>`).join('')
+        rootsEl.querySelectorAll('[data-fb-root]').forEach(btn => {
+          btn.onclick = () => loadDir(roots[Number(btn.dataset.fbRoot)].path)
+        })
+      }
+
+      async function loadDir(dir = '') {
+        errEl.textContent = ''
+        listEl.innerHTML = '<p class="muted fbEmpty">Loading folders…</p>'
+        try {
+          const data = await api('/api/fs/list', 'POST', { dir })
+          currentPath = data.cwd
+          parentPath = data.parent
+          roots = Array.isArray(data.roots) ? data.roots : []
+          allFolders = Array.isArray(data.folders) ? data.folders : []
+          pathInput.value = currentPath
+          upBtn.disabled = !parentPath
+          filterInput.value = ''
+          renderRoots()
+          renderFolders()
+          listEl.scrollTop = 0
+        } catch (err) {
+          errEl.textContent = err.message || 'Could not list folder.'
+          listEl.innerHTML = '<p class="muted fbEmpty">Enter a valid folder path above or pick a drive/root chip.</p>'
+        }
+      }
+
+      box.querySelector('#fbClose').onclick = () => done('')
+      box.querySelector('#fbCancel').onclick = () => done('')
+      upBtn.onclick = () => { if (parentPath) loadDir(parentPath) }
+      filterInput.oninput = renderFolders
+      box.querySelector('#fbPathForm').onsubmit = event => {
+        event.preventDefault()
+        loadDir(pathInput.value.trim())
+      }
+      selectCurBtn.onclick = async () => {
+        const typed = pathInput.value.trim()
+        if (!typed) return
+        if (typed.toLowerCase() === currentPath.toLowerCase()) return done(currentPath)
+        try {
+          const resolved = (await api('/api/resolveFolder', 'POST', { folder: typed })).cwd
+          done(resolved)
+        } catch (err) {
+          errEl.textContent = err.message || 'Invalid folder path.'
+        }
+      }
+      box.oncancel = event => { event.preventDefault(); done('') }
+      if (!box.open) box.showModal()
+      loadDir('')
+    })
+  }
 
   function setConnState(state) {
     connectionState = state
@@ -79,10 +270,14 @@ if ('serviceWorker' in navigator) {
         case 'hello':
           clientId = msg.clientId || ''
           deviceInfo = msg.device || deviceInfo
+          if (msg.remoteHost) applyRemoteTheme(msg.remoteHost)
           setConnState('connected')
           if (msg.store) emit('store:changed', msg.store)
           if (msg.workspaces) emit('workspace:state', { reason: 'hello', workspaces: msg.workspaces })
           window.dispatchEvent(new CustomEvent('kin:remote-reconnected'))
+          break
+        case 'remote:meta':
+          if (msg.remoteHost) applyRemoteTheme(msg.remoteHost)
           break
         case 'pty:data':
           emit('pty:data', { workspace: msg.workspace, id: msg.id, data: msg.data })
@@ -156,6 +351,7 @@ if ('serviceWorker' in navigator) {
     get state() { return connectionState },
     get clientId() { return clientId },
     get device() { return deviceInfo },
+    get host() { return remoteHostInfo },
     attach(workspace, id) { wsSend({ type: 'pty:attach', workspace, id }) },
     releaseResize() { wsSend({ type: 'pty:releaseResize' }) },
     reconnect() { connectWs() },
@@ -201,6 +397,7 @@ if ('serviceWorker' in navigator) {
     initial: async () => {
       const info = await api('/api/initial')
       deviceInfo = info.device || null
+      if (info.remoteHost) applyRemoteTheme(info.remoteHost)
       connectWs()
       return info
     },
@@ -247,10 +444,7 @@ if ('serviceWorker' in navigator) {
     branches: async workspace => (await api('/api/workspaces/branches', 'POST', { workspace })).branches,
     directory: () => {},
     resolveFolder: async folder => (await api('/api/resolveFolder', 'POST', { folder })).cwd,
-    folder: async () => {
-      const entered = window.prompt('Enter the full folder path on your PC (e.g. C:\\GitHub\\my-repo):')
-      return entered ? entered.trim() : ''
-    },
+    folder: () => openRemoteFolderBrowser(),
     copy: async text => {
       if (typeof text !== 'string') return
       try { await navigator.clipboard.writeText(text) } catch {}

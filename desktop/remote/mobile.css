@@ -3,6 +3,259 @@
 .remoteClient {
   --caption-width: 0px;
   --mobile-nav-h: 58px;
+  --remote-accent: #67d5c2;
+  --remote-line: #2d5750;
+  --remote-bg: #101517;
+  --remote-surface: #151c1f;
+  background: var(--remote-bg);
+}
+/* 2px top accent glow bar — unmistakable even in fullscreen workspace mode */
+.remoteClient::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 90;
+  background: linear-gradient(90deg, transparent 0%, var(--remote-accent) 18%, var(--remote-accent) 82%, transparent 100%);
+  box-shadow: 0 0 12px var(--remote-accent);
+  pointer-events: none;
+}
+.remoteClient aside {
+  background: var(--remote-surface);
+  border-right-color: var(--remote-line);
+}
+.remoteClient .bar {
+  background: var(--remote-surface);
+  border-bottom-color: var(--remote-line);
+}
+.remoteClient .workspaceTab.active {
+  border-color: var(--remote-accent);
+  box-shadow: inset 0 -2px var(--remote-accent);
+}
+.remoteClient .sidebarHead .logo svg {
+  color: var(--remote-accent);
+}
+.remoteSidebarBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--remote-line);
+  background: var(--chip);
+  color: var(--remote-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.remoteSidebarBanner i,
+.remoteBarHostPill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--remote-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--remote-accent) 22%, transparent);
+}
+.remoteSidebarBanner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.remoteSidebarBanner em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  opacity: .75;
+}
+.collapsed .remoteSidebarBanner {
+  display: none;
+}
+.remoteBarHostPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--remote-line);
+  background: var(--chip);
+  color: var(--remote-accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  flex: none;
+  max-width: 140px;
+}
+.remoteBarHostPill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Skinned Remote PC Folder Browser modal */
+.folderBrowserDialog {
+  width: min(620px, 94vw) !important;
+  max-height: min(82dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  border-color: var(--remote-line) !important;
+  background: linear-gradient(180deg, var(--remote-surface), var(--remote-bg)) !important;
+}
+.folderBrowserDialog:not([open]) {
+  display: none;
+}
+.fbHead {
+  margin-bottom: 10px;
+}
+.fbRoots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.fbRootChip {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--remote-line);
+  background: #14191c;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.fbRootChip:hover,
+.fbRootChip.active {
+  border-color: var(--remote-accent);
+  background: var(--chip);
+  color: var(--remote-accent);
+}
+.fbPathForm {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px !important;
+}
+.fbPathForm input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--remote-line);
+  background: #0d1113;
+  color: var(--text);
+  font: 13px/1.35 "Cascadia Mono", Consolas, monospace;
+}
+.fbPathForm input:focus {
+  outline: none;
+  border-color: var(--remote-accent);
+}
+.fbUpBtn {
+  flex: none;
+  white-space: nowrap;
+}
+.fbFilterRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.fbFilterRow input {
+  flex: 1 1 auto;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #0d1113;
+  color: var(--text);
+  font-size: 13px;
+}
+.fbError {
+  color: #ffb592;
+  font-size: 13px;
+  margin: 0 0 6px;
+  min-height: 0;
+}
+.fbError:empty {
+  display: none;
+}
+.fbList {
+  flex: 1 1 auto;
+  min-height: 180px;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0c1012;
+  padding: 4px;
+}
+.fbRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 2px 4px;
+}
+.fbRow:hover {
+  background: var(--chip);
+}
+.fbOpenBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 8px;
+  justify-content: flex-start;
+  gap: 9px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+.fbOpenBtn:hover {
+  background: transparent;
+  color: var(--remote-accent);
+}
+.fbIco {
+  color: var(--remote-accent);
+  display: inline-flex;
+  flex: none;
+}
+.fbName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fbGitBadge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--remote-line);
+  background: var(--chip);
+  color: var(--remote-accent);
+}
+.fbPickBtn {
+  flex: none;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.fbEmpty {
+  padding: 18px 12px;
+  text-align: center;
+  margin: 0;
+  font-size: 13px;
+}
+.fbActions {
+  margin-top: 14px !important;
 }
 .remoteClient :is(.sidebarHead, .bar, main > .heading:first-child, main > .hero + .heading, main > .warning:first-child) {
   app-region: initial;

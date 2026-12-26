@@ -1,6 +1,7 @@
 'use strict'
 const http = require('node:http')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { WebSocketServer } = require('ws')
@@ -207,8 +208,103 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     broadcast({ type: 'store:changed', all })
   }
 
+  function remoteMeta() {
+    const cfg = auth.settings()
+    return {
+      label: cfg.hostLabel,
+      accent: cfg.accent,
+      theme: cfg.theme
+    }
+  }
+
+  function renderTintedIconSvg() {
+    const theme = auth.settings().theme
+    const seam = theme?.accent || '#67d5c2'
+    const ring = theme?.line || '#2d5750'
+    const bg = theme?.bg || '#101517'
+    const disk = theme?.surface || '#151c1f'
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="${bg}"/>
+  <circle cx="256" cy="256" r="196" fill="${disk}" stroke="${ring}" stroke-width="14"/>
+  <g fill="none" stroke="${seam}" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M168 88 L216 206 L338 182 L326 84"/>
+    <path d="M338 182 L442 224"/>
+    <path d="M216 206 L264 274 L176 350 L84 394"/>
+    <path d="M264 274 L344 434"/>
+  </g>
+</svg>`
+  }
+
+  async function listHostFolders(requestedDir = '') {
+    let scanDirs = []
+    try {
+      const snap = await log.snapshot()
+      if (Array.isArray(snap?.settings?.scanDirs)) scanDirs = snap.settings.scanDirs
+    } catch {}
+    const roots = []
+    const seenRoots = new Set()
+    const addRoot = (label, dirPath) => {
+      if (!dirPath) return
+      try {
+        const resolved = fs.realpathSync(dirPath)
+        if (!fs.statSync(resolved).isDirectory()) return
+        const key = resolved.toLowerCase()
+        if (seenRoots.has(key)) return
+        seenRoots.add(key)
+        roots.push({ label, path: resolved })
+      } catch {}
+    }
+    for (const d of scanDirs) {
+      const base = d.split(/[\\/]/).filter(Boolean).pop() || d
+      addRoot(base, d)
+    }
+    addRoot('Home', os.homedir())
+    if (process.platform === 'win32') {
+      for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+        const drive = letter + ':\\'
+        if (fs.existsSync(drive)) addRoot(letter + ':', drive)
+      }
+    } else {
+      addRoot('/', '/')
+    }
+
+    const startDir = (requestedDir && typeof requestedDir === 'string' && requestedDir.trim())
+      ? requestedDir.trim()
+      : (roots[0]?.path || os.homedir())
+    const cwd = host.workspaceDirectory(startDir)
+    const parsed = path.parse(cwd)
+    const parent = parsed.root.toLowerCase() === cwd.toLowerCase() ? null : path.dirname(cwd)
+
+    let entries = []
+    try {
+      entries = await fs.promises.readdir(cwd, { withFileTypes: true })
+    } catch (err) {
+      throw Error('Cannot read folder: ' + (err.message || err))
+    }
+
+    const folders = []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const name = entry.name
+      if (name.startsWith('.') || name.startsWith('$') || /^System Volume Information$/i.test(name)) continue
+      const fullPath = path.join(cwd, name)
+      let isGit = false
+      try {
+        await fs.promises.access(path.join(fullPath, '.git'))
+        isGit = true
+      } catch {}
+      folders.push({ name, path: fullPath, isGit })
+    }
+    folders.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    return { cwd, parent, roots, folders }
+  }
+
   function notifyWhisperChanged() {
     broadcast({ type: 'voice:changed' })
+  }
+
+  function notifyRemoteMetaChanged() {
+    broadcast({ type: 'remote:meta', remoteHost: remoteMeta() })
   }
 
   function revokeDeviceConnections(deviceId) {
@@ -232,6 +328,18 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       return sendJson(res, 403, { error: 'Cross-origin request denied' })
     }
 
+    // Dynamically tinted remote icon matching active Remote accent color
+    if (req.method === 'GET' && pathname === '/remote/icon.svg') {
+      const svg = renderTintedIconSvg()
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      res.end(svg)
+      return
+    }
+
     // Public pairing & PWA shell routes
     if (req.method === 'GET' && publicPaths.has(pathname)) {
       return sendStaticFile(res, staticRoutes.get(pathname))
@@ -242,7 +350,8 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       return sendJson(res, 200, {
         authenticated: !!device,
         device: device || null,
-        version: appVersion
+        version: appVersion,
+        remoteHost: remoteMeta()
       })
     }
 
@@ -313,8 +422,14 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
           store: store.all(),
           workspaces: host.listWorkspaces(),
           remote: true,
+          remoteHost: remoteMeta(),
           device
         })
+      }
+
+      if (req.method === 'POST' && pathname === '/api/fs/list') {
+        const body = await readJsonBody(req, 16 * 1024)
+        return sendJson(res, 200, await listHostFolders(body.dir || ''))
       }
 
       if (req.method === 'GET' && pathname === '/api/log/list') {
@@ -485,6 +600,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       type: 'hello',
       clientId,
       device,
+      remoteHost: remoteMeta(),
       workspaces: host.listWorkspaces(),
       store: store.all()
     })
@@ -642,6 +758,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     notifyUsageChanged,
     notifyStoreChanged,
     notifyWhisperChanged,
+    notifyRemoteMetaChanged,
     revokeDeviceConnections
   }
 }

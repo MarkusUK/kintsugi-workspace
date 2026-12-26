@@ -187,7 +187,10 @@
         `${unread ? `<span class="pillMail">${unread}</span>` : ''}</button>`
     }).join('')
     const fitLabel = panMode ? 'Desktop width · Pan' : 'Fit to phone'
-    bar.innerHTML = pills + `<button type="button" class="mobileFitBtn${panMode ? ' panActive' : ''}" data-mobile-fit>${fitLabel}</button>`
+    const nextHtml = pills + `<button type="button" class="mobileFitBtn${panMode ? ' panActive' : ''}" data-mobile-fit>${fitLabel}</button>`
+    if (bar.dataset.lastHtml === nextHtml) return
+    bar.dataset.lastHtml = nextHtml
+    bar.innerHTML = nextHtml
     bar.querySelectorAll('[data-mobile-pane]').forEach(btn => {
       btn.onclick = () => {
         const slot = Number(btn.dataset.mobilePane)
@@ -303,30 +306,35 @@
     }
   })
 
-  // Refresh mobile chrome whenever views or workspaces update
-  const observer = new MutationObserver(() => {
-    renderMobileNav()
-    injectRemoteFooter()
-    ensureMobileWorkspaceChrome()
-  })
-  observer.observe(document.getElementById('shell'), { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] })
-  window.addEventListener('kin:workspaces-synced', () => {
-    renderMobileNav()
-    ensureMobileWorkspaceChrome()
-    // Auto-open running workspace if user lands on remote phone with active sessions
-    if (isPhone() && page === 'dashboard' && !window.__KIN_REMOTE_AUTO_OPENED__ && teams.size > 0) {
-      window.__KIN_REMOTE_AUTO_OPENED__ = true
+  // Refresh mobile chrome safely without re-triggering the observer on our own DOM updates
+  let chromeTimer = null
+  const shellEl = document.getElementById('shell')
+  const observerOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] }
+  function syncChromeNow() {
+    chromeTimer = null
+    observer.disconnect()
+    try {
+      renderMobileNav()
+      injectRemoteFooter()
+      ensureMobileWorkspaceChrome()
+    } finally {
+      observer.observe(shellEl, observerOpts)
     }
-  })
+  }
+  function scheduleChromeSync() {
+    if (chromeTimer) return
+    chromeTimer = requestAnimationFrame(syncChromeNow)
+  }
+  const observer = new MutationObserver(scheduleChromeSync)
+  observer.observe(shellEl, observerOpts)
+  window.addEventListener('kin:workspaces-synced', scheduleChromeSync)
   window.addEventListener('resize', () => {
     syncVisualViewport()
-    ensureMobileWorkspaceChrome()
+    scheduleChromeSync()
   })
 
   setTimeout(() => {
-    renderMobileNav()
-    injectRemoteFooter()
-    ensureMobileWorkspaceChrome()
+    syncChromeNow()
     syncVisualViewport()
   }, 150)
 })()

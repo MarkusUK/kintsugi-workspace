@@ -33,23 +33,39 @@ function runCli(exe, args, timeout = 4000) {
   })
 }
 
+function proxyMatchesPort(proxyRaw, port) {
+  const proxy = String(proxyRaw || '').trim().replace(/\/+$/, '').toLowerCase()
+  return proxy === `http://127.0.0.1:${port}` ||
+    proxy === `http://localhost:${port}` ||
+    proxy === `http://[::1]:${port}` ||
+    proxy === `127.0.0.1:${port}` ||
+    proxy === `localhost:${port}`
+}
+
+function scanWebMap(web, port) {
+  if (!web || typeof web !== 'object') return null
+  for (const [hostPort, cfg] of Object.entries(web)) {
+    const handlers = cfg?.Handlers
+    if (!handlers || typeof handlers !== 'object') continue
+    for (const [mount, handler] of Object.entries(handlers)) {
+      if (proxyMatchesPort(handler?.Proxy, port)) {
+        const host = hostPort.replace(/:443$/, '')
+        const suffix = mount && mount !== '/' ? mount : ''
+        return { configured: true, url: `https://${host}${suffix}` }
+      }
+    }
+  }
+  return null
+}
+
 function detectServeForPort(serveJson, port) {
   if (!serveJson || typeof serveJson !== 'object') return { configured: false, url: '' }
-  const targetA = `http://127.0.0.1:${port}`
-  const targetB = `http://localhost:${port}`
-  const web = serveJson.Web
-  if (web && typeof web === 'object') {
-    for (const [hostPort, cfg] of Object.entries(web)) {
-      const handlers = cfg?.Handlers
-      if (!handlers || typeof handlers !== 'object') continue
-      for (const [mount, handler] of Object.entries(handlers)) {
-        const proxy = String(handler?.Proxy || '').replace(/\/+$/, '')
-        if (proxy === targetA || proxy === targetB) {
-          const host = hostPort.replace(/:443$/, '')
-          const suffix = mount && mount !== '/' ? mount : ''
-          return { configured: true, url: `https://${host}${suffix}` }
-        }
-      }
+  const direct = scanWebMap(serveJson.Web, port)
+  if (direct) return direct
+  if (serveJson.Services && typeof serveJson.Services === 'object') {
+    for (const svc of Object.values(serveJson.Services)) {
+      const nested = scanWebMap(svc?.Web, port)
+      if (nested) return nested
     }
   }
   return { configured: false, url: '' }
@@ -57,7 +73,7 @@ function detectServeForPort(serveJson, port) {
 
 async function getTailscaleStatus(port = 4790, env = process.env, runner = runCli) {
   const exe = findTailscaleExe(env)
-  const serveCommand = `tailscale serve --bg http://127.0.0.1:${port}`
+  const serveCommand = `tailscale serve --bg ${port}`
   const disableServeCommand = 'tailscale serve --https=443 off'
   if (!exe) {
     return {
@@ -124,7 +140,7 @@ async function getTailscaleStatus(port = 4790, env = process.env, runner = runCl
 async function configureTailscaleServe(port = 4790, env = process.env, runner = runCli) {
   const exe = findTailscaleExe(env)
   if (!exe) throw Error('Tailscale is not installed on this PC yet.')
-  await runner(exe, ['serve', '--bg', `http://127.0.0.1:${port}`], 12000)
+  await runner(exe, ['serve', '--bg', String(port)], 12000)
   return getTailscaleStatus(port, env, runner)
 }
 

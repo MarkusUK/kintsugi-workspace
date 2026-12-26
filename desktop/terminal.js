@@ -449,11 +449,11 @@ function installTerminal(workspace,i,box){
     },true)
     const observer=new ResizeObserver(()=>{
       if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)return
-      if(box.clientWidth&&box.clientHeight)fit.fit()
+      if(box.isConnected&&box.clientWidth&&box.clientHeight)fit.fit()
     })
     observer.observe(box)
     workspace.observers[i]=observer
-    if(!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)){
+    if(box.isConnected&&box.clientWidth&&box.clientHeight&&!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)){
       fit.fit()
       kin.resize(workspace.id,i,term.cols,term.rows)
     }
@@ -956,7 +956,33 @@ function leaveWorkspace(){
   work.hidden=true
   $('main').hidden=false
 }
+function ensureWorkspaceTerminals(w){
+  if(!w||!w.root.isConnected)return
+  if(w.kind==='terminal'){
+    const box=w.boxes[0]||w.root.querySelector('#term0')
+    if(box&&!w.terms[0]){
+      installTerminal(w,0,box)
+      hydrateTerminalSnapshot(w,0)
+    }
+    return
+  }
+  for(const id of w.slots){
+    if(!w.providers[id])continue
+    let box=w.boxes[id]
+    if(!box){
+      box=document.createElement('div')
+      box.className='terminal'
+      box.id='term'+id
+      w.boxes[id]=box
+    }
+    if(box.isConnected&&!w.terms[id]){
+      installTerminal(w,id,box)
+      hydrateTerminalSnapshot(w,id)
+    }
+  }
+}
 function resume(w=team,fullscreen=isFullscreen()){
+  if(!w)return
   modal.close()
   closeMenu()
   closeInboxMenu()
@@ -972,6 +998,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   work.hidden=false
   work.replaceChildren(w.root)
   work.className=w.zoom===-1?'':'solo'
+  ensureWorkspaceTerminals(w)
   renderWorkspaceTabs(w)
   renderPaneQuickSwitch(w)
   updateStrips(w)
@@ -991,7 +1018,7 @@ function focusPane(i){
   if(!panMode&&team.boxes[id]?.clientWidth){
     team.fits[id]?.fit()
     const t=team.terms[id]
-    if(t&&!window.__KIN_REMOTE__)kin.claimResize?.(team.id,id,t.cols,t.rows)
+    if(t&&(!window.__KIN_REMOTE__||window.innerWidth>=900))kin.claimResize?.(team.id,id,t.cols,t.rows)
   }
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===team.active))
   if(!(window.__KIN_REMOTE__&&window.innerWidth<900))team.terms[id]?.focus()
@@ -1286,24 +1313,11 @@ function attachRemoteWorkspace(remote){
       <div class="grid single"><article data-pane="0"><div class="strip">
       <span class="termTitle">${icon('terminal')}<span>${h(w.shellName)}</span></span><span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
       </div><div class="terminal" id="term0"></div></article></div>`
-    installTerminal(w,0,w.root.querySelector('#term0'))
-    hydrateTerminalSnapshot(w,0)
+    w.boxes[0]=w.root.querySelector('#term0')
   }else{
     w.root.className='workspaceBody'
     w.root.innerHTML=workspaceBar(w)
     rebuildWorkspaceGrid(w)
-    w.providers.forEach((name,id)=>{
-      if(!name)return
-      let box=w.boxes[id]
-      if(!box){
-        box=document.createElement('div')
-        box.className='terminal'
-        box.id='term'+id
-        w.boxes[id]=box
-      }
-      installTerminal(w,id,box)
-      hydrateTerminalSnapshot(w,id)
-    })
   }
   syncWorkspaceActivity(w)
   return w
@@ -1339,16 +1353,11 @@ function syncWorkspacesFromHost(list){
         w.providers[i]=remote.providers[i]
         w.alive[i]=!!remote.alive[i]
         w.pending[i]=w.pending[i]||[]
-        if(!w.terms[i]){
-          let box=w.boxes[i]
-          if(!box){
-            box=document.createElement('div')
-            box.className='terminal'
-            box.id='term'+i
-            w.boxes[i]=box
-          }
-          installTerminal(w,i,box)
-          hydrateTerminalSnapshot(w,i)
+        if(!w.boxes[i]){
+          const box=document.createElement('div')
+          box.className='terminal'
+          box.id='term'+i
+          w.boxes[i]=box
         }
         structureChanged=true
       }
@@ -1365,6 +1374,7 @@ function syncWorkspacesFromHost(list){
       rebuildWorkspaceGrid(w)
       structureChanged=true
     }
+    if(w===team&&!work.hidden)ensureWorkspaceTerminals(w)
     updateStrips(w)
     syncWorkspaceActivity(w)
   }

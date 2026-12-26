@@ -394,7 +394,10 @@ function render(){
   }
 }
 function navigate(id,filtered=false){
-  if(id==='workspace')return team?resume():launch()
+  if(id==='workspace'){
+    const target=team||teams.values().next().value
+    return target?resume(target):launch()
+  }
   modal.close()
   leaveWorkspace()
   if(id==='activity'&&!filtered&&features[page])return journal(project===inbox?'':projectKey(project))

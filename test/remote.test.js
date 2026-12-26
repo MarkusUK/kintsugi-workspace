@@ -123,6 +123,10 @@ test('tailscale helper detects serve configuration and invokes serve CLI', async
     configured: true,
     url: 'https://beast-pc.tail1234.ts.net'
   })
+  assert.deepEqual(detectServeForPort({ Services: { 'beast-pc.tail1234.ts.net:443': serveSample } }, 4790), {
+    configured: true,
+    url: 'https://beast-pc.tail1234.ts.net'
+  })
   assert.deepEqual(detectServeForPort(serveSample, 4791), { configured: false, url: '' })
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kin-ts-'))

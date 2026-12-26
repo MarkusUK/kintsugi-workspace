@@ -5,12 +5,14 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { EventEmitter } = require('node:events')
+const http = require('node:http')
 const WebSocket = require('ws')
 
 const { createStore } = require('../desktop/store')
 const { createRemoteAuth } = require('../desktop/remote-auth')
 const { createWorkspaceHost } = require('../desktop/workspace-host')
 const { createRemoteServer } = require('../desktop/remote-server')
+const { createWhisperService } = require('../desktop/whisper-service')
 const { detectServeForPort, getTailscaleStatus, configureTailscaleServe } = require('../desktop/tailscale')
 const { call: mcpCall } = require('../log/workspace')
 
@@ -172,12 +174,17 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
     change: async () => ({ ok: true })
   }
   const fakeGithub = { projectOrigin: async () => null, publicIssues: async () => ({ issues: [] }) }
+  const fakeWhisper = {
+    status: async () => ({ enabled: true, ready: true, running: true, loaded: true, loading: false, model: 'large-v3-turbo', activeDevice: 'cuda', computeType: 'float16', error: '' }),
+    transcribe: async (buf, opts) => ({ ok: true, text: `transcribed ${buf.length}B (${opts.prompt})`, durationMs: 180, device: 'cuda', model: 'large-v3-turbo' })
+  }
   const remote = createRemoteServer({
     host,
     store,
     auth,
     log: fakeLog,
     github: fakeGithub,
+    whisper: fakeWhisper,
     appVersion: '0.1.2-test'
   })
 
@@ -277,10 +284,31 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   await waitForEvent(m => m.type === 'pty:resized' && m.cols === 48)
   assert.equal(fakePty.spawned[0].cols, 48)
 
-  // Input from phone reaches PTY on PC
+  // Input from phone reaches PTY on PC (both WebSocket and HTTP fallback)
   ws.send(JSON.stringify({ type: 'pty:input', workspace: started.workspace, id: 0, data: 'hello from bed\r' }))
   await new Promise(r => setTimeout(r, 40))
   assert.ok(fakePty.spawned[0].writes.includes('hello from bed\r'))
+  const httpInputRes = await fetch(baseUrl + '/api/workspaces/input', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspace: started.workspace, id: 0, data: 'http fallback input\r' })
+  })
+  assert.equal(httpInputRes.status, 200)
+  assert.ok(fakePty.spawned[0].writes.includes('http fallback input\r'))
+
+  // Local Whisper voice endpoints require auth and pass prompt + audio bytes cleanly
+  assert.equal((await fetch(baseUrl + '/api/voice/status')).status, 401)
+  const vStatus = await fetch(baseUrl + '/api/voice/status', { headers: { Cookie: cookieHeader } }).then(r => r.json())
+  assert.equal(vStatus.ready, true)
+  assert.equal(vStatus.activeDevice, 'cuda')
+  const vRes = await fetch(baseUrl + '/api/voice/transcribe', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'audio/webm', 'X-Voice-Prompt': encodeURIComponent('hanami-labs') },
+    body: Buffer.from('FAKE_AUDIO_PAYLOAD')
+  })
+  assert.equal(vRes.status, 200)
+  const vBody = await vRes.json()
+  assert.match(vBody.text, /transcribed 18B \(hanami-labs\)/)
 
   // Host-side Kin MCP works without desktop renderer and syncs inbox + memory to remote WS
   const key0 = fakePty.spawned[0].options.env.KIN_SESSION
@@ -312,4 +340,37 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   assert.equal((await releasedPromise).controllerId, 'desktop')
   assert.equal((await fetch(baseUrl + '/api/initial', { headers: { Cookie: cookieHeader } })).status, 401)
   assert.equal((await fetch(baseUrl + '/api/remote/restore', { method: 'POST', headers: { Authorization: 'Bearer ' + pairBody.token } })).status, 401)
+})
+
+test('whisper service persists settings and transcribes against a local server', async t => {
+  const dir = tempDir(t)
+  const received = []
+  const mockServer = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      received.push({ url: req.url, bytes: Buffer.concat(chunks).length })
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ text: 'refactor the auth middleware' }))
+    })
+  })
+  await new Promise(resolve => mockServer.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => mockServer.close(resolve)))
+  const mockUrl = `http://127.0.0.1:${mockServer.address().port}/v1/audio/transcriptions`
+
+  const cfgFile = path.join(dir, 'whisper.json')
+  const svc = createWhisperService({ configFile: cfgFile, venvDir: path.join(dir, 'missing-venv') })
+  t.after(() => svc.close())
+
+  const updated = await svc.updateConfig({ enabled: true, mode: 'external', model: 'large-v3-turbo', externalUrl: mockUrl })
+  assert.equal(updated.enabled, true)
+  assert.equal(updated.ready, true)
+
+  const out = await svc.transcribe(Buffer.from('WEBM_TEST_BYTES'), { mimeType: 'audio/webm', prompt: 'hanami-labs' })
+  assert.equal(out.text, 'refactor the auth middleware')
+  assert.equal(received.length, 1)
+
+  const reloaded = createWhisperService({ configFile: cfgFile, venvDir: path.join(dir, 'missing-venv') })
+  t.after(() => reloaded.close())
+  assert.equal((await reloaded.status()).externalUrl, mockUrl)
 })

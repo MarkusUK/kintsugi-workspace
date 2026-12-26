@@ -273,12 +273,23 @@
     background: #f4c56a;
   }
 
-  /* Full-screen single-pane mobile workspace */
+  /* Full-screen single-pane mobile workspace — pinned cleanly to visualViewport so soft keyboard never breaks scroll */
+  .remoteClient.inMobileWorkspace {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   .remoteClient #workspace {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: var(--vv-top, 0px);
     height: var(--vv-height, 100dvh);
+    z-index: 20;
     display: flex;
     flex-direction: column;
+    background: #121211;
     padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior: none;
   }
   .remoteClient.kbOpen #workspace {
     padding-bottom: 0;
@@ -416,9 +427,22 @@
   .remoteClient #workspace .grid article .strip [data-action^="zoom:"] {
     display: none;
   }
+  .remoteClient #workspace .grid article.active .terminal {
+    touch-action: none;
+    overscroll-behavior: contain;
+  }
   .remoteClient.mobilePanMode #workspace .grid article.active .terminal {
+    touch-action: pan-x;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+  .mobileVoiceStatus {
+    font-size: 12px;
+    color: var(--accent);
+    padding: 2px 4px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* Mobile Prompt Composer & Quick-Key Dock */

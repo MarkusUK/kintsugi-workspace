@@ -518,3 +518,10 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 @media(prefers-reduced-motion:reduce){
   [data-action="voice"].voiceListening,.voiceMicBtn.voiceListening,.composerVoiceBtn.voiceListening,#voiceDock:has(.voiceListening) .voicePulse{animation:none}
 }
+
+.voiceEngineBadge{padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:#1b1916;color:var(--muted)}
+.voiceEngineSelect{width:auto!important;min-height:36px;padding:6px 10px;margin:0!important;font-size:12px}
+.whisperInlineField{display:inline-flex!important;align-items:center;gap:8px;margin:0!important;font-size:13px;color:var(--muted)}
+.whisperInlineField select{width:auto!important;margin:0!important;padding:6px 10px}
+.whisperLog{margin:0 0 12px;padding:10px 12px;max-height:160px;overflow:auto;border-radius:8px;border:1px solid var(--line);background:#10100f;color:var(--muted);font:12px/1.45 Consolas,monospace}
+.voiceBusy{opacity:.75;cursor:wait}

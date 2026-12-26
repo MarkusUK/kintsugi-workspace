@@ -45,6 +45,24 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   })
 }
 
+function readRawBody(req, maxBytes = 20 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let total = 0
+    const chunks = []
+    req.on('data', chunk => {
+      total += chunk.length
+      if (total > maxBytes) {
+        reject(Error('Audio payload too large (max 20 MB)'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+
 function sendJson(res, status, data, headers = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -89,7 +107,7 @@ function sendStaticFile(res, filePath, cacheControl = 'no-cache') {
   })
 }
 
-function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.0', desktopDir = __dirname, onClientsChanged = () => {} }) {
+function createRemoteServer({ host, store, auth, log, github, whisper = null, appVersion = '0.0.0', desktopDir = __dirname, onClientsChanged = () => {} }) {
   const rootDir = path.resolve(desktopDir, '..')
   const remoteDir = path.join(desktopDir, 'remote')
   let server = null
@@ -187,6 +205,10 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
 
   function notifyStoreChanged(all) {
     broadcast({ type: 'store:changed', all })
+  }
+
+  function notifyWhisperChanged() {
+    broadcast({ type: 'voice:changed' })
   }
 
   function revokeDeviceConnections(deviceId) {
@@ -329,6 +351,34 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
         return sendJson(res, 200, { cwd: host.workspaceDirectory(body.folder) })
       }
 
+      if (req.method === 'GET' && pathname === '/api/voice/status') {
+        if (!whisper) return sendJson(res, 200, { enabled: false, ready: false, running: false })
+        const s = await whisper.status()
+        return sendJson(res, 200, {
+          enabled: s.enabled,
+          ready: s.ready,
+          running: s.running,
+          loaded: s.loaded,
+          loading: s.loading,
+          model: s.model,
+          activeDevice: s.activeDevice,
+          computeType: s.computeType,
+          error: s.error
+        })
+      }
+
+      if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
+        if (!whisper) return sendJson(res, 400, { error: 'Local Whisper is unavailable on this host.' })
+        const buf = await readRawBody(req, 20 * 1024 * 1024)
+        const mimeType = String(req.headers['content-type'] || 'audio/webm')
+        const rawPrompt = String(req.headers['x-voice-prompt'] || '')
+        let prompt = rawPrompt
+        try { prompt = decodeURIComponent(rawPrompt) } catch {}
+        const language = String(req.headers['x-voice-lang'] || '')
+        const result = await whisper.transcribe(buf, { mimeType, prompt, language })
+        return sendJson(res, 200, result)
+      }
+
       if (req.method === 'GET' && pathname === '/api/workspaces') {
         return sendJson(res, 200, { workspaces: host.listWorkspaces() })
       }
@@ -400,6 +450,15 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
       if (req.method === 'POST' && pathname === '/api/workspaces/inbox/prompt') {
         const body = await readJsonBody(req)
         return sendJson(res, 200, host.promptInboxMessage(Number(body.workspace), Number(body.id), Number(body.msgId)))
+      }
+
+      if (req.method === 'POST' && pathname === '/api/workspaces/input') {
+        const body = await readJsonBody(req)
+        if (typeof body.data !== 'string' || body.data.length > 256 * 1024) {
+          return sendJson(res, 400, { error: 'Invalid input payload' })
+        }
+        const ok = host.writeInput(Number(body.workspace), Number(body.id), body.data, body.clientId || ('remote:' + device.id))
+        return sendJson(res, 200, { ok })
       }
 
       const snapMatch = pathname.match(/^\/api\/workspaces\/(\d+)\/sessions\/(\d+)\/snapshot$/)
@@ -582,6 +641,7 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
     notifyLogChanged,
     notifyUsageChanged,
     notifyStoreChanged,
+    notifyWhisperChanged,
     revokeDeviceConnections
   }
 }

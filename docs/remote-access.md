@@ -56,7 +56,10 @@ Once paired in your phone's browser:
 
 ## Using Kintsugi Remote in Bed
 
-- **Prompt Composer (Phone)**: Use the text bar at the bottom of any workspace to type or **voice-dictate** prompts cleanly with autocorrect and multiline support, then tap **Send**.
-- **Quick-Key Bar (Phone)**: Tap the `⌘` button beside the composer to toggle one-tap terminal keys (`Esc`, `Tab`, `Ctrl+C`, `↑`, `↓`, `Enter`, `Shift+↵`, and quick `y`/`n`/`1`/`2`/`3` agent approval buttons).
+- **Prompt Composer & Voice (Phone)**: Tap the **Mic** icon beside the text bar to dictate cleanly, or type/edit your prompt and tap **Send** (messages automatically fall back to HTTP if the WebSocket is waking from phone sleep).
+- **Scrolling Terminal Output (Phone)**: Swipe vertically anywhere on the active terminal pane to scroll — works for both normal shells and mouse-tracking AI TUIs (`agy`, `claude`, `codex`) — or tap **`PgUp` / `PgDn` / `⤓`** in the Quick-Key bar.
+- **Voice to Terminal (Laptop & Desktop)**: Click the toolbar **Mic** icon or press **`Alt + Shift + V`** to open the floating Voice-to-Terminal dock.
+- **Local 4090 GPU Whisper (Optional Upgrade)**: In **Settings → Voice to Terminal (Local GPU Whisper)** on your PC, click **Install Local Whisper** to set up an isolated `faster-whisper` + CUDA 12 environment. Once enabled, PC desktop, laptop, and phone all transcribe locally on your GPU in ~0.3s with coding vocabulary hints (`large-v3-turbo`).
+- **Quick-Key Bar (Phone)**: Tap the `⌘` button beside the composer to toggle one-tap terminal keys (`PgUp`, `PgDn`, `⤓`, `Esc`, `Tab`, `Ctrl+C`, `↑`, `↓`, `Enter`, `Shift+↵`, and quick `y`/`n`/`1`/`2`/`3` agent approval buttons).
 - **Fit to phone vs. Desktop width**: Tap the viewport pill in the pane bar to switch between resizing the terminal cleanly to your phone width (`Fit to phone`) or keeping your PC's wide desktop layout untouched and panning horizontally (`Desktop width · Pan`).
 - **Windows Power Tip**: In Windows **Settings → System → Power & battery**, set **Put my device to sleep when plugged in** to **Never** so your PC doesn't sleep mid-task while you're controlling agents from bed.

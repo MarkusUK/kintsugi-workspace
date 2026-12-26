@@ -11,6 +11,7 @@ const { createStore } = require('./store')
 const { createWorkspaceHost } = require('./workspace-host')
 const { createRemoteAuth } = require('./remote-auth')
 const { createRemoteServer } = require('./remote-server')
+const { createWhisperService } = require('./whisper-service')
 const { getTailscaleStatus, configureTailscaleServe, disableTailscaleServe } = require('./tailscale')
 const { randomUUID } = require('node:crypto')
 
@@ -25,7 +26,7 @@ let firstShow = true
 let trayError = ''
 let initial = launchOptions(process.argv, process.cwd())
 
-let store, host, remoteAuth, remoteServer
+let store, host, remoteAuth, remoteServer, whisper
 let usageWatcher = null, usageNotifyTimer = null
 
 function launchOptions(argv, cwd) {
@@ -116,6 +117,13 @@ function initHostServices() {
   host.on('state', payload => send('workspace:state', payload))
   host.on('toast', message => send('app:toast', message))
 
+  whisper = createWhisperService({
+    configFile: path.join(userData, 'whisper.json'),
+    onChange: () => {
+      send('whisper:changed')
+      remoteServer?.notifyWhisperChanged?.()
+    }
+  })
   remoteAuth = createRemoteAuth(path.join(userData, 'remote-auth.json'))
   remoteServer = createRemoteServer({
     host,
@@ -123,6 +131,7 @@ function initHostServices() {
     auth: remoteAuth,
     log,
     github,
+    whisper,
     appVersion: app.getVersion(),
     desktopDir: __dirname,
     onClientsChanged: () => send('remote:changed')
@@ -219,6 +228,7 @@ function finishQuit() {
   disableTray()
   if (window && !window.isDestroyed()) window.destroy()
   Promise.allSettled([
+    whisper ? whisper.close() : Promise.resolve(),
     remoteServer ? remoteServer.stop() : Promise.resolve(),
     Promise.resolve(log.close())
   ]).finally(() => app.exit(0))
@@ -285,11 +295,14 @@ function openWindow() {
     backgroundColor: '#121211', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    const isLocalWindow = !!window && !window.isDestroyed() && wc === window.webContents && wc.getURL().split('#')[0] === localURL
+    callback(isLocalWindow && permission === 'media')
+  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.on('query-session-end', () => { shuttingDown = true })
-  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); host?.stopAll(); remoteServer?.stop(); log.close() })
+  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); host?.stopAll(); whisper?.close(); remoteServer?.stop(); log.close() })
   window.webContents.on('render-process-gone', () => {
     ready = false
     cancelPendingConfirms()
@@ -420,6 +433,17 @@ handle('remote:tailscaleOff', async () => {
   await disableTailscaleServe(cfg.port)
   send('remote:changed')
   return buildRemoteStatus()
+})
+
+handle('voice:status', () => whisper.status())
+handle('voice:config', patch => whisper.updateConfig(patch))
+handle('voice:install', () => whisper.install())
+handle('voice:transcribe', async ({ bytes, mimeType, prompt, language } = {}) => {
+  const buf = Buffer.isBuffer(bytes) ? bytes
+    : bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : typeof bytes === 'string' ? Buffer.from(bytes, 'base64')
+    : Buffer.alloc(0)
+  return whisper.transcribe(buf, { mimeType, prompt, language })
 })
 
 handle('background:change', (key, value) => {

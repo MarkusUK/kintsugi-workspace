@@ -3,8 +3,98 @@
   if (window.__KIN_REMOTE__ || !kin.remoteStatus) return
 
   let remoteState = null
+  let whisperState = null
   let loading = false
+  let loadingWhisper = false
   let pairTimer = null
+
+  async function refreshWhisperState() {
+    if (loadingWhisper || !kin.voiceStatus) return
+    loadingWhisper = true
+    try {
+      whisperState = await kin.voiceStatus()
+      paintWhisperPanel()
+    } catch (err) {
+      const box = document.getElementById('whisperAccessPanel')
+      if (box) box.innerHTML = `<h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">${h(err.message || err)}</p>`
+    } finally {
+      loadingWhisper = false
+    }
+  }
+
+  function paintWhisperPanel() {
+    const box = document.getElementById('whisperAccessPanel')
+    if (!box) return
+    if (!whisperState) {
+      box.innerHTML = '<h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">Checking local Whisper status…</p>'
+      refreshWhisperState()
+      return
+    }
+    const w = whisperState
+    const statusPill = w.installing
+      ? '<span class="remoteStatusPill info">Installing Whisper…</span>'
+      : w.enabled && w.running && w.loaded
+        ? `<span class="remoteStatusPill ok">Whisper ready · ${h(w.activeDevice || 'gpu')}${w.computeType ? ' / ' + h(w.computeType) : ''}</span>`
+        : w.enabled && w.running && w.loading
+          ? '<span class="remoteStatusPill info">Loading model into GPU VRAM…</span>'
+          : w.enabled && w.running
+            ? '<span class="remoteStatusPill ok">Server running (loads on first mic tap)</span>'
+            : w.installed
+              ? '<span class="remoteStatusPill">Installed · disabled</span>'
+              : '<span class="remoteStatusPill warn">Not installed yet</span>'
+
+    const models = Array.isArray(w.models) ? w.models : ['large-v3-turbo', 'distil-large-v3', 'large-v3', 'medium.en', 'small.en', 'base.en']
+    const installCmd = `python -m venv "${w.venvDir}" ; & "${w.venvDir}\\Scripts\\pip.exe" install --upgrade faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12`
+
+    box.innerHTML = `
+      <div class="remoteHead">
+        <div>
+          <h2>Voice to Terminal (Local GPU Whisper)</h2>
+          <p class="muted">Run offline <code>faster-whisper</code> on your PC's GPU so PC desktop, laptop, and phone all transcribe coding jargon in ~0.3s with zero cloud APIs.</p>
+        </div>
+        <div class="remoteHeadBadges">${statusPill}</div>
+      </div>
+
+      ${w.error ? `<p class="warning">${h(w.error)}</p>` : ''}
+
+      <div class="remoteControlsRow">
+        <label class="remoteToggleLabel">
+          <input type="checkbox" id="whisperEnabledToggle" ${w.enabled ? 'checked' : ''} ${w.installing ? 'disabled' : ''}>
+          <span>Enable Local GPU Whisper</span>
+        </label>
+        <div class="row">
+          <label class="whisperInlineField">Model
+            <select id="whisperModelSelect" ${w.installing ? 'disabled' : ''}>
+              ${models.map(m => option(m, m === 'large-v3-turbo' ? m + ' (Recommended)' : m, w.model)).join('')}
+            </select>
+          </label>
+          <label class="whisperInlineField">Device
+            <select id="whisperDeviceSelect" ${w.installing ? 'disabled' : ''}>
+              ${option('auto', 'Auto (CUDA GPU → CPU)', w.device)}
+              ${option('cuda', 'NVIDIA CUDA GPU', w.device)}
+              ${option('cpu', 'CPU only', w.device)}
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          ${!w.installed
+            ? `<button type="button" class="cta" data-whisper-action="install" ${w.installing ? 'disabled' : ''}>${w.installing ? 'Installing…' : 'Install Local Whisper'}</button>`
+            : `<button type="button" class="plain" data-whisper-action="install" ${w.installing ? 'disabled' : ''}>Reinstall / update</button>`}
+          <button type="button" class="plain" data-whisper-action="refresh">Refresh</button>
+        </div>
+      </div>
+
+      ${w.installing || w.installLog ? `<pre class="whisperLog">${h(w.installLog || 'Installing…')}</pre>` : ''}
+
+      <details class="logDetails remoteGuide"${!w.installed ? ' open' : ''}>
+        <summary>Local 4090 Whisper Setup Notes</summary>
+        <ul class="remoteGuideSteps">
+          <li><strong>One-click install:</strong> Requires Python 3.10+ on your PC (from <code>python.org</code> with <em>Add python.exe to PATH</em> ticked). Clicking <strong>Install Local Whisper</strong> creates an isolated venv in <code>${h(w.venvDir)}</code> and installs <code>faster-whisper</code> + NVIDIA CUDA 12 libraries (no separate CUDA Toolkit install needed).</li>
+          <li><strong>First transcription:</strong> Downloads <code>${h(w.model)}</code> (~1.6 GB for <code>large-v3-turbo</code>) once to your local Hugging Face cache; after that, every dictation runs locally in ~0.3s.</li>
+          <li><strong>Manual PowerShell command:</strong> <code>${h(installCmd)}</code> <button type="button" class="link" data-remote-action="copyCmd" data-cmd="${h(installCmd)}">Copy</button></li>
+        </ul>
+      </details>`
+  }
 
   async function refreshRemoteState() {
     if (loading) return
@@ -172,6 +262,35 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.id === 'whisperEnabledToggle') {
+      const input = event.target
+      input.disabled = true
+      kin.voiceConfig({ enabled: input.checked }).then(next => {
+        whisperState = next
+        paintWhisperPanel()
+        window.kinVoice?.refreshStatus?.()
+        toast(next.enabled ? 'Local GPU Whisper enabled' : 'Local GPU Whisper disabled')
+      }).catch(err => {
+        report(err)
+        refreshWhisperState()
+      })
+      return
+    }
+    if (event.target.id === 'whisperModelSelect' || event.target.id === 'whisperDeviceSelect') {
+      const patch = event.target.id === 'whisperModelSelect'
+        ? { model: event.target.value }
+        : { device: event.target.value }
+      kin.voiceConfig(patch).then(next => {
+        whisperState = next
+        paintWhisperPanel()
+        window.kinVoice?.refreshStatus?.()
+        toast('Whisper settings updated')
+      }).catch(err => {
+        report(err)
+        refreshWhisperState()
+      })
+      return
+    }
     if (event.target.id === 'remoteEnabledToggle') {
       const input = event.target
       input.disabled = true
@@ -199,6 +318,27 @@
   }, true)
 
   document.addEventListener('click', event => {
+    const wBtn = event.target.closest('[data-whisper-action]')
+    if (wBtn) {
+      const act = wBtn.dataset.whisperAction
+      if (act === 'refresh') {
+        refreshWhisperState().then(() => toast('Whisper status refreshed')).catch(report)
+      } else if (act === 'install') {
+        wBtn.disabled = true
+        wBtn.textContent = 'Installing…'
+        toast('Installing isolated Local Whisper environment… this takes 1–2 minutes.')
+        kin.voiceInstall().then(next => {
+          whisperState = next
+          paintWhisperPanel()
+          window.kinVoice?.refreshStatus?.()
+          toast('Local GPU Whisper installed and ready!')
+        }).catch(err => {
+          report(err)
+          refreshWhisperState()
+        })
+      }
+      return
+    }
     const btn = event.target.closest('[data-remote-action]')
     if (!btn) return
     const act = btn.dataset.remoteAction
@@ -258,6 +398,9 @@
   kin.remoteChanged?.(() => {
     if (page === 'settings') refreshRemoteState()
   })
+  kin.voiceChanged?.(() => {
+    if (page === 'settings') refreshWhisperState()
+  })
 
   window.renderRemoteSettingsSection = function () {
     setTimeout(() => {
@@ -265,7 +408,12 @@
         if (remoteState) paintRemotePanel()
         refreshRemoteState()
       }
+      if (document.getElementById('whisperAccessPanel')) {
+        if (whisperState) paintWhisperPanel()
+        refreshWhisperState()
+      }
     }, 0)
-    return '<section class="panel remotePanel" id="remoteAccessPanel"><h2>Remote Access (Phone &amp; Laptop)</h2><p class="muted">Loading Remote Access status…</p></section>'
+    return '<section class="panel remotePanel" id="remoteAccessPanel"><h2>Remote Access (Phone &amp; Laptop)</h2><p class="muted">Loading Remote Access status…</p></section>' +
+      '<section class="panel remotePanel" id="whisperAccessPanel"><h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">Loading local Whisper status…</p></section>'
   }
 })()

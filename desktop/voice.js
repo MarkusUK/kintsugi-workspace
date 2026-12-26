@@ -6,12 +6,25 @@
   const isIOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || '')
 
   let recognition = null
+  let mediaRecorder = null
+  let mediaStream = null
+  let audioChunks = []
+  let recTimer = null
+  let recStartedAt = 0
+
   let listening = false
+  let transcribing = false
   let wantListening = false
+  let activeMode = 'browser' // 'whisper' | 'browser'
+  let preferredEngine = localStorage.getItem('kin.voiceEngine') || 'auto' // 'auto' | 'whisper' | 'browser'
+  let whisperState = { enabled: false, ready: false, running: false, model: 'large-v3-turbo', activeDevice: '' }
+
   let targetTextarea = null
   let baseText = ''
   let finalTranscript = ''
   let interimTranscript = ''
+  let resultStartIndex = 0
+  let lastResultCount = 0
   let autoSend = localStorage.getItem('kin.voiceAutoSend') === 'true'
   let dock = null
 
@@ -26,6 +39,35 @@
       alive: !!team.alive[id],
       label: typeof sessionName === 'function' ? sessionName(team, id) : (team.providers[id] || ('Pane ' + (slot + 1)))
     }
+  }
+
+  function buildCodingPrompt() {
+    const parts = ['Kintsugi', 'Git', 'PowerShell', 'TypeScript', 'JavaScript', 'Claude', 'Codex', 'Antigravity', 'Tailscale']
+    if (team?.cwd) {
+      const name = String(team.cwd).split(/[\\/]/).filter(Boolean).pop()
+      if (name) parts.unshift(name)
+    }
+    const cur = activeTarget()
+    const br = cur && team?.branches?.[cur.id]?.branch
+    if (br) parts.push(br)
+    return parts.join(', ')
+  }
+
+  async function refreshWhisperStatus() {
+    if (!kin.voiceStatus) return whisperState
+    try {
+      const s = await kin.voiceStatus()
+      if (s && typeof s === 'object') whisperState = s
+    } catch {}
+    updateUiState()
+    return whisperState
+  }
+  kin.voiceChanged?.(() => { refreshWhisperStatus() })
+
+  function shouldUseWhisper() {
+    if (preferredEngine === 'browser') return false
+    if (preferredEngine === 'whisper') return !!whisperState.ready
+    return !!(whisperState.enabled && whisperState.ready)
   }
 
   function joinText(a, b) {
@@ -67,27 +109,206 @@
 
   function setStatus(message, tone = '') {
     const el = dock?.querySelector('#voiceStatus')
-    if (!el) return
-    el.textContent = message
-    el.dataset.tone = tone
+    if (el) {
+      el.textContent = message
+      el.dataset.tone = tone
+    }
+    const mobileHint = document.getElementById('mobileVoiceStatus')
+    if (mobileHint) {
+      mobileHint.textContent = message
+      mobileHint.hidden = !listening && !transcribing && tone !== 'warn'
+    }
+  }
+
+  function engineLabel() {
+    if (shouldUseWhisper()) {
+      const dev = whisperState.activeDevice ? ` · ${whisperState.activeDevice}` : ''
+      return `Local Whisper (${whisperState.model || 'GPU'}${dev})`
+    }
+    return isElectronDesktop ? 'Desktop prompt (Win+H)' : 'Browser speech'
   }
 
   function updateUiState() {
     document.querySelectorAll('[data-action="voice"], #mobileVoiceBtn, #voiceToggleMic').forEach(btn => {
       btn.classList.toggle('voiceListening', listening)
+      btn.classList.toggle('voiceBusy', transcribing)
       btn.setAttribute('aria-pressed', String(listening))
     })
     if (dock) {
       const micBtn = dock.querySelector('#voiceToggleMic')
-      if (micBtn) micBtn.innerHTML = icon('mic') + `<span>${listening ? 'Stop mic' : 'Start mic'}</span>`
+      if (micBtn) {
+        micBtn.disabled = transcribing
+        micBtn.innerHTML = icon('mic') + `<span>${transcribing ? 'Transcribing…' : listening ? 'Stop mic' : 'Start mic'}</span>`
+      }
       const cur = activeTarget()
       const badge = dock.querySelector('#voiceTargetBadge')
       if (badge) badge.textContent = cur ? cur.label + (cur.alive ? '' : ' · exited') : 'No workspace'
+      const engineEl = dock.querySelector('#voiceEngineBadge')
+      if (engineEl) engineEl.textContent = engineLabel()
+      const engineSelect = dock.querySelector('#voiceEngineSelect')
+      if (engineSelect) {
+        engineSelect.value = preferredEngine
+        const whisperOpt = engineSelect.querySelector('option[value="whisper"]')
+        if (whisperOpt) whisperOpt.disabled = !whisperState.ready
+      }
     }
-    window.dispatchEvent(new CustomEvent('kin:voice-state', { detail: { listening } }))
+    window.dispatchEvent(new CustomEvent('kin:voice-state', { detail: { listening, transcribing, mode: activeMode } }))
   }
 
-  function stopRecognition(shouldAutoSend = false) {
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === 'undefined') return ''
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus'
+    ]
+    return candidates.find(m => MediaRecorder.isTypeSupported?.(m)) || ''
+  }
+
+  function cleanupMediaStream() {
+    clearInterval(recTimer)
+    recTimer = null
+    if (mediaStream) {
+      for (const track of mediaStream.getTracks()) {
+        try { track.stop() } catch {}
+      }
+      mediaStream = null
+    }
+  }
+
+  async function startWhisperRecording(textarea) {
+    targetTextarea = textarea
+    baseText = textarea ? textarea.value : ''
+    activeMode = 'whisper'
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setStatus('Microphone recording is unavailable in this browser.', 'warn')
+      return false
+    }
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      })
+    } catch (err) {
+      setStatus('Microphone access blocked — allow mic permission to record.', 'warn')
+      toast('Allow microphone access to use Local Whisper.')
+      return false
+    }
+
+    const mimeType = pickRecorderMime()
+    audioChunks = []
+    try {
+      mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream)
+    } catch {
+      mediaRecorder = new MediaRecorder(mediaStream)
+    }
+    const chosenMime = mediaRecorder.mimeType || mimeType || 'audio/webm'
+
+    mediaRecorder.ondataavailable = event => {
+      if (event.data && event.data.size > 0) audioChunks.push(event.data)
+    }
+
+    mediaRecorder.onstop = async () => {
+      const shouldSendAfter = mediaRecorder?._submitAfter === true
+      const canceled = mediaRecorder?._canceled === true
+      cleanupMediaStream()
+      listening = false
+      mediaRecorder = null
+      if (canceled || !audioChunks.length) {
+        updateUiState()
+        return
+      }
+      const blob = new Blob(audioChunks, { type: chosenMime })
+      audioChunks = []
+      if (blob.size < 400) {
+        setStatus('Recording too short — hold or speak a bit longer.', 'info')
+        updateUiState()
+        return
+      }
+      transcribing = true
+      setStatus('Transcribing on local GPU Whisper…', 'info')
+      updateUiState()
+      try {
+        let result
+        if (window.__KIN_REMOTE__) {
+          result = await kin.voiceTranscribe({
+            blob,
+            mimeType: chosenMime,
+            prompt: buildCodingPrompt(),
+            language: navigator.language || ''
+          })
+        } else {
+          const buf = new Uint8Array(await blob.arrayBuffer())
+          result = await kin.voiceTranscribe({
+            bytes: buf,
+            mimeType: chosenMime,
+            prompt: buildCodingPrompt(),
+            language: navigator.language || ''
+          })
+        }
+        const text = String(result?.text || '').trim()
+        if (!text) {
+          setStatus('No speech detected — try speaking again.', 'info')
+        } else if (targetTextarea) {
+          targetTextarea.value = joinText(baseText, text)
+          baseText = targetTextarea.value
+          targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+          targetTextarea.scrollTop = targetTextarea.scrollHeight
+          const ms = result.durationMs ? ` (${(result.durationMs / 1000).toFixed(1)}s${result.device ? ' · ' + result.device : ''})` : ''
+          setStatus('Transcribed' + ms, 'ok')
+          if ((shouldSendAfter || autoSend) && targetTextarea.value.trim()) {
+            if (sendTextToActivePane(targetTextarea.value.trim(), true)) {
+              targetTextarea.value = ''
+              baseText = ''
+              targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+              setStatus('Sent to terminal' + ms, 'ok')
+            }
+          }
+        }
+      } catch (err) {
+        setStatus('Whisper error: ' + (err.message || err), 'warn')
+        toast(err.message || 'Whisper transcription failed.')
+      } finally {
+        transcribing = false
+        updateUiState()
+      }
+    }
+
+    listening = true
+    recStartedAt = Date.now()
+    mediaRecorder.start(250)
+    const tick = () => {
+      const sec = Math.floor((Date.now() - recStartedAt) / 1000)
+      const mm = Math.floor(sec / 60)
+      const ss = String(sec % 60).padStart(2, '0')
+      setStatus(`Recording (Whisper) · ${mm}:${ss} — tap Stop to transcribe`, 'live')
+    }
+    tick()
+    recTimer = setInterval(tick, 500)
+    updateUiState()
+    return true
+  }
+
+  function stopWhisperRecording(shouldAutoSend = false, cancel = false) {
+    if (!mediaRecorder) {
+      cleanupMediaStream()
+      listening = false
+      updateUiState()
+      return
+    }
+    mediaRecorder._submitAfter = shouldAutoSend && autoSend
+    mediaRecorder._canceled = cancel
+    try {
+      if (mediaRecorder.state !== 'inactive') mediaRecorder.stop()
+    } catch {
+      cleanupMediaStream()
+      listening = false
+      mediaRecorder = null
+      updateUiState()
+    }
+  }
+
+  function stopBrowserRecognition(shouldAutoSend = false) {
     wantListening = false
     const hadSpoken = !!(finalTranscript.trim() || interimTranscript.trim())
     if (recognition) {
@@ -97,27 +318,46 @@
     updateUiState()
     if (shouldAutoSend && autoSend && hadSpoken && targetTextarea && targetTextarea.value.trim()) {
       if (sendTextToActivePane(targetTextarea.value.trim(), true)) {
-        targetTextarea.value = ''
-        targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
-        baseText = ''
-        finalTranscript = ''
-        interimTranscript = ''
+        clearInputState()
         setStatus('Sent to terminal', 'ok')
       }
     }
   }
 
-  function startRecognition(textarea) {
+  function stopListening(shouldAutoSend = false, cancel = false) {
+    if (activeMode === 'whisper' && mediaRecorder) {
+      stopWhisperRecording(shouldAutoSend, cancel)
+    } else {
+      stopBrowserRecognition(shouldAutoSend)
+    }
+  }
+
+  function clearInputState() {
+    if (targetTextarea) {
+      targetTextarea.value = ''
+      targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    baseText = ''
+    finalTranscript = ''
+    interimTranscript = ''
+    // Skip any earlier continuous Web Speech API results so cleared text NEVER comes back!
+    resultStartIndex = lastResultCount
+  }
+
+  function startBrowserRecognition(textarea) {
     targetTextarea = textarea
     baseText = textarea ? textarea.value : ''
     finalTranscript = ''
     interimTranscript = ''
+    resultStartIndex = 0
+    lastResultCount = 0
+    activeMode = 'browser'
 
     const SpeechRec = getSpeechRec()
     if (!SpeechRec || isElectronDesktop) {
       setStatus(isElectronDesktop
-        ? 'Tip: Press Win + H on Windows to voice-type directly into this box, then press Enter to send.'
-        : 'Browser speech recognition is unavailable here — use your device keyboard dictation or type below.', 'info')
+        ? 'Enable Local GPU Whisper in Settings for 1-click mic, or press Win + H to voice-type here.'
+        : 'Browser speech recognition is unavailable here — enable Local Whisper in Settings or use keyboard dictation.', 'info')
       textarea?.focus()
       updateUiState()
       return false
@@ -136,14 +376,15 @@
 
     rec.onstart = () => {
       listening = true
-      setStatus('Listening… speak naturally', 'live')
+      setStatus('Listening (Browser)… speak naturally', 'live')
       updateUiState()
     }
 
     rec.onresult = event => {
+      lastResultCount = event.results.length
       let nextFinal = ''
       let nextInterim = ''
-      for (let i = 0; i < event.results.length; i++) {
+      for (let i = resultStartIndex; i < event.results.length; i++) {
         const res = event.results[i]
         const text = res[0]?.transcript || ''
         if (res.isFinal) nextFinal += text + ' '
@@ -165,7 +406,7 @@
         setStatus('No speech detected — tap mic to try again.', 'info')
       } else if (code === 'network') {
         wantListening = false
-        setStatus('Browser speech service unavailable — press Win + H (Windows) or keyboard dictation.', 'warn')
+        setStatus('Browser speech service unavailable — enable Local Whisper in Settings or press Win + H.', 'warn')
       } else {
         wantListening = false
         setStatus('Voice error: ' + code, 'warn')
@@ -174,7 +415,6 @@
 
     rec.onend = () => {
       if (recognition !== rec) return
-      // Commit any trailing interim text
       if (interimTranscript.trim()) {
         finalTranscript = joinText(finalTranscript.trim(), interimTranscript.trim())
         interimTranscript = ''
@@ -183,20 +423,20 @@
       listening = false
       recognition = null
       if (wantListening && !isIOS) {
-        // Keep continuous dictation going seamlessly across browser silence cuts
         baseText = targetTextarea ? targetTextarea.value : baseText
         finalTranscript = ''
         interimTranscript = ''
+        resultStartIndex = 0
+        lastResultCount = 0
         try {
-          startRecognition(targetTextarea)
+          startBrowserRecognition(targetTextarea)
           return
         } catch {}
       }
       wantListening = false
       if (autoSend && targetTextarea && targetTextarea.value.trim() && isIOS) {
         if (sendTextToActivePane(targetTextarea.value.trim(), true)) {
-          targetTextarea.value = ''
-          targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+          clearInputState()
         }
       }
       setStatus('Paused — press Enter to send or click Start mic', '')
@@ -218,6 +458,13 @@
     }
   }
 
+  async function startListening(textarea) {
+    if (transcribing) return false
+    await refreshWhisperStatus()
+    if (shouldUseWhisper()) return startWhisperRecording(textarea)
+    return startBrowserRecognition(textarea)
+  }
+
   function ensureDock() {
     if (dock && dock.isConnected) return dock
     dock = document.createElement('section')
@@ -230,6 +477,7 @@
           <span class="voicePulse" aria-hidden="true"></span>
           <strong>Voice to terminal</strong>
           <span id="voiceTargetBadge" class="voiceTarget"></span>
+          <span id="voiceEngineBadge" class="voiceEngineBadge"></span>
         </div>
         <span id="voiceStatus" class="voiceStatus">Ready</span>
         <button type="button" class="tool voiceClose" id="voiceCloseBtn" title="Close (Esc)" aria-label="Close voice bar">${icon('close')}</button>
@@ -237,7 +485,12 @@
       <textarea id="voiceInput" rows="2" placeholder="Speak or type your prompt for the focused terminal… (Enter sends, Shift+Enter adds a newline)"></textarea>
       <div class="voiceFooter">
         <button type="button" class="plain voiceMicBtn" id="voiceToggleMic">${icon('mic')}<span>Start mic</span></button>
-        <label class="voiceAutoLabel"><input type="checkbox" id="voiceAutoSend" ${autoSend ? 'checked' : ''}> Auto-send on stop</label>
+        <select id="voiceEngineSelect" class="voiceEngineSelect" aria-label="Voice engine" title="Voice recognition engine">
+          <option value="auto">Auto engine</option>
+          <option value="whisper">4090 Whisper</option>
+          <option value="browser">Browser speech</option>
+        </select>
+        <label class="voiceAutoLabel"><input type="checkbox" id="voiceAutoSend" ${autoSend ? 'checked' : ''}> Auto-send</label>
         <div class="row voiceActions">
           <button type="button" class="plain" id="voiceClearBtn">Clear</button>
           <button type="button" class="plain" id="voiceTypeOnlyBtn" title="Insert text without pressing Enter">Type only</button>
@@ -253,7 +506,11 @@
     }
     input.addEventListener('input', () => {
       autoSize()
-      if (!listening) baseText = input.value
+      if (!listening) {
+        baseText = input.value
+        finalTranscript = ''
+        interimTranscript = ''
+      }
     })
     input.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
@@ -267,18 +524,22 @@
       }
     })
     dock.querySelector('#voiceToggleMic').onclick = () => {
-      if (listening) stopRecognition(true)
-      else startRecognition(input)
+      if (listening) stopListening(true)
+      else startListening(input)
+    }
+    dock.querySelector('#voiceEngineSelect').onchange = event => {
+      preferredEngine = event.target.value
+      try { localStorage.setItem('kin.voiceEngine', preferredEngine) } catch {}
+      if (listening) stopListening(false, true)
+      updateUiState()
     }
     dock.querySelector('#voiceAutoSend').onchange = event => {
       autoSend = !!event.target.checked
       try { localStorage.setItem('kin.voiceAutoSend', String(autoSend)) } catch {}
     }
     dock.querySelector('#voiceClearBtn').onclick = () => {
-      input.value = ''
-      baseText = ''
-      finalTranscript = ''
-      interimTranscript = ''
+      targetTextarea = input
+      clearInputState()
       autoSize()
       input.focus()
     }
@@ -291,14 +552,12 @@
   function submitDock(submit = true) {
     const input = dock?.querySelector('#voiceInput')
     if (!input) return
-    if (listening) stopRecognition(false)
+    targetTextarea = input
+    if (listening) stopListening(false, activeMode === 'whisper')
     const text = input.value
     if (!text.trim() && !submit) return
     if (sendTextToActivePane(text, submit)) {
-      input.value = ''
-      baseText = ''
-      finalTranscript = ''
-      interimTranscript = ''
+      clearInputState()
       input.style.height = '54px'
       setStatus(submit ? 'Sent to terminal' : 'Inserted into terminal', 'ok')
       if (!submit) closeDock()
@@ -306,7 +565,6 @@
   }
 
   function openDock(autoStartMic = true) {
-    // On mobile phones (< 900px), dictate straight into the built-in mobile Prompt Composer!
     if (window.__KIN_REMOTE__ && window.innerWidth < 900) {
       const mobileInput = document.getElementById('mobilePromptInput')
       if (mobileInput) {
@@ -317,13 +575,14 @@
     const el = ensureDock()
     el.hidden = false
     const input = el.querySelector('#voiceInput')
+    targetTextarea = input
     updateUiState()
     input.focus()
-    if (autoStartMic && !listening) startRecognition(input)
+    if (autoStartMic && !listening && !transcribing) startListening(input)
   }
 
   function closeDock() {
-    if (listening) stopRecognition(false)
+    if (listening) stopListening(false, true)
     if (dock) dock.hidden = true
     if (team && page === 'workspace') focusPane(team.active)
   }
@@ -337,7 +596,7 @@
       }
     }
     if (dock && !dock.hidden) {
-      if (listening) stopRecognition(true)
+      if (listening) stopListening(true)
       else closeDock()
     } else {
       openDock(true)
@@ -345,26 +604,31 @@
   }
 
   function toggleForTextarea(textarea) {
-    if (!textarea) return
+    if (!textarea || transcribing) return
     if (listening && targetTextarea === textarea) {
-      stopRecognition(false)
+      stopListening(false)
       return
     }
-    if (listening) stopRecognition(false)
-    startRecognition(textarea)
+    if (listening) stopListening(false, true)
+    startListening(textarea)
   }
 
+  setTimeout(() => { refreshWhisperStatus() }, 400)
+
   window.kinVoice = {
-    get supported() { return !!getSpeechRec() },
+    get supported() { return !!getSpeechRec() || !!whisperState.ready },
     get listening() { return listening },
+    get transcribing() { return transcribing },
     toggle: toggleDock,
     open: openDock,
     close: closeDock,
     toggleForTextarea,
-    stop: () => stopRecognition(false),
+    clear: clearInputState,
+    stop: () => stopListening(false),
+    refreshStatus: refreshWhisperStatus,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {
-      if (listening) stopRecognition(false)
+      if (listening) stopListening(false, true)
       if (dock) dock.hidden = true
     }
   }

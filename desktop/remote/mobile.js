@@ -5,6 +5,9 @@
   const ESCAPE_KEY = '\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_'
   const SHIFT_ENTER = '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_'
   const QUICK_KEYS = [
+    { label: 'PgUp', action: 'scrollUp' },
+    { label: 'PgDn', action: 'scrollDown' },
+    { label: '⤓', action: 'scrollBottom', title: 'Jump to bottom' },
     { label: 'Esc', seq: ESCAPE_KEY },
     { label: 'Tab', seq: '\t' },
     { label: 'Ctrl+C', seq: '\x03', cls: 'qkDanger' },
@@ -41,6 +44,93 @@
     return { w: team, slot, id }
   }
 
+  function scrollActiveTerminal(lines) {
+    const cur = activeSession()
+    if (!cur) return
+    const term = cur.w.terms[cur.id]
+    if (!term) return
+    const mouseActive = term.modes?.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'
+    const altScreen = term.buffer?.active?.type === 'alternate'
+    if (mouseActive || (altScreen && term.buffer.active.baseY === 0)) {
+      // Send SGR mouse wheel events to TUI apps (agy, claude, codex) so their internal scroll view moves smoothly.
+      const col = Math.max(2, Math.floor((term.cols || 60) / 2))
+      const row = Math.max(2, Math.floor((term.rows || 24) / 2))
+      const btnCode = lines < 0 ? 64 : 65
+      const steps = Math.max(1, Math.min(12, Math.abs(Math.round(lines))))
+      let seq = ''
+      for (let i = 0; i < steps; i++) seq += `\x1b[<${btnCode};${col};${row}M`
+      if (cur.w.alive[cur.id]) kin.input(cur.w.id, cur.id, seq)
+    } else {
+      term.scrollLines(lines)
+    }
+  }
+
+  function scrollActiveToBottom() {
+    const cur = activeSession()
+    if (!cur) return
+    const term = cur.w.terms[cur.id]
+    if (!term) return
+    const mouseActive = term.modes?.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none'
+    if (mouseActive) {
+      scrollActiveTerminal(12)
+    } else {
+      term.scrollToBottom()
+    }
+  }
+
+  // Smooth touch-drag vertical scrolling for xterm.js & mouse-tracking TUIs on iOS/Android
+  const boundTouchBoxes = new WeakSet()
+  function bindTouchScroll(box) {
+    if (!box || boundTouchBoxes.has(box)) return
+    boundTouchBoxes.add(box)
+    let startY = 0
+    let startX = 0
+    let lastY = 0
+    let accY = 0
+    let tracking = false
+    let horizontal = false
+
+    box.addEventListener('touchstart', event => {
+      if (!isPhone() || event.touches.length !== 1) {
+        tracking = false
+        return
+      }
+      const t = event.touches[0]
+      startY = lastY = t.clientY
+      startX = t.clientX
+      accY = 0
+      tracking = true
+      horizontal = false
+    }, { passive: true })
+
+    box.addEventListener('touchmove', event => {
+      if (!tracking || event.touches.length !== 1) return
+      const t = event.touches[0]
+      const totalDx = Math.abs(t.clientX - startX)
+      const totalDy = Math.abs(t.clientY - startY)
+      if (!horizontal && panMode && totalDx > 10 && totalDx > totalDy * 1.2) {
+        horizontal = true
+        return
+      }
+      if (horizontal) return
+      if (totalDy < 4) return
+      event.preventDefault()
+      const dy = lastY - t.clientY // finger moving up => scroll down (+lines)
+      lastY = t.clientY
+      accY += dy
+      const linePx = 18
+      const steps = Math.trunc(accY / linePx)
+      if (steps !== 0) {
+        accY -= steps * linePx
+        scrollActiveTerminal(steps)
+      }
+    }, { passive: false })
+
+    const end = () => { tracking = false; horizontal = false; accY = 0 }
+    box.addEventListener('touchend', end, { passive: true })
+    box.addEventListener('touchcancel', end, { passive: true })
+  }
+
   function applyMobileViewportMode() {
     window.__KIN_MOBILE_PAN__ = panMode
     document.body.classList.toggle('mobilePanMode', panMode)
@@ -64,6 +154,8 @@
 
   function ensureMobileWorkspaceChrome() {
     const ws = document.getElementById('workspace')
+    const inWorkspace = !!(ws && team && !ws.hidden && isPhone())
+    document.body.classList.toggle('inMobileWorkspace', inWorkspace)
     if (!ws || !team || ws.hidden) return
 
     let paneBar = team.root.querySelector('.mobilePaneBar')
@@ -76,18 +168,24 @@
     }
     renderMobilePaneBar()
 
+    // Bind native touch-drag scroll to every mounted terminal box
+    for (const box of team.boxes) {
+      if (box) bindTouchScroll(box)
+    }
+
     let dock = document.getElementById('mobileTerminalDock')
     if (!dock) {
       dock = document.createElement('div')
       dock.id = 'mobileTerminalDock'
       dock.innerHTML = `
+        <div id="mobileVoiceStatus" class="mobileVoiceStatus" hidden></div>
         <div class="quickKeysRow"${showQuickKeys ? '' : ' hidden'}>
-          ${QUICK_KEYS.map((k, idx) => `<button type="button" class="qkBtn ${k.cls || ''}" data-qk="${idx}">${h(k.label)}</button>`).join('')}
+          ${QUICK_KEYS.map((k, idx) => `<button type="button" class="qkBtn ${k.cls || ''}" data-qk="${idx}"${k.title ? ` title="${h(k.title)}"` : ''}>${h(k.label)}</button>`).join('')}
         </div>
         <div class="composerRow">
           <button type="button" class="composerToggleKeys${showQuickKeys ? ' active' : ''}" id="toggleQuickKeys" title="Toggle terminal keys" aria-label="Toggle terminal keys">⌘</button>
           <button type="button" class="composerVoiceBtn" id="mobileVoiceBtn" title="Voice input" aria-label="Voice input" aria-pressed="false">${icon('mic')}</button>
-          <textarea id="mobilePromptInput" rows="1" placeholder="Type or tap mic to dictate…" enterkeyhint="send"></textarea>
+          <textarea id="mobilePromptInput" rows="1" placeholder="Type or tap mic, then tap Send…" enterkeyhint="send"></textarea>
           <button type="button" class="cta composerSendBtn" id="mobilePromptSend">Send</button>
         </div>`
       ws.append(dock)
@@ -96,8 +194,12 @@
         const qk = event.target.closest('[data-qk]')
         if (qk) {
           const item = QUICK_KEYS[Number(qk.dataset.qk)]
+          if (!item) return
+          if (item.action === 'scrollUp') return scrollActiveTerminal(-8)
+          if (item.action === 'scrollDown') return scrollActiveTerminal(8)
+          if (item.action === 'scrollBottom') return scrollActiveToBottom()
           const cur = activeSession()
-          if (cur && cur.w.alive[cur.id] && item) {
+          if (cur && cur.w.alive[cur.id] && item.seq) {
             kin.input(cur.w.id, cur.id, item.seq)
           }
           return
@@ -131,9 +233,16 @@
       const input = dock.querySelector('#mobilePromptInput')
       const autoSize = () => {
         input.style.height = 'auto'
-        input.style.height = Math.min(120, Math.max(40, input.scrollHeight)) + 'px'
+        input.style.height = Math.min(110, Math.max(40, input.scrollHeight)) + 'px'
       }
       input.addEventListener('input', autoSize)
+      input.addEventListener('focus', () => {
+        setTimeout(syncVisualViewport, 80)
+        setTimeout(syncVisualViewport, 280)
+      })
+      input.addEventListener('blur', () => {
+        setTimeout(syncVisualViewport, 120)
+      })
       input.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault()
@@ -144,7 +253,6 @@
       ws.append(dock)
     }
 
-    // Make sure active pane class is applied on mobile
     if (isPhone()) {
       const slot = Math.max(0, Math.min(team.active || 0, team.slots.length - 1))
       team.root.querySelectorAll('.grid article').forEach(a => {
@@ -167,15 +275,17 @@
       return
     }
     const normalized = text.replace(/\r\n/g, '\n')
-    // For multiline prompts in agent CLIs, send Shift+Enter between lines so it submits as one message.
     const lines = normalized.split('\n')
     const payload = lines.length > 1 ? lines.join(SHIFT_ENTER) : normalized
     kin.input(cur.w.id, cur.id, payload)
     setTimeout(() => {
       if (cur.w.alive[cur.id]) kin.input(cur.w.id, cur.id, '\r')
     }, 60)
+    window.kinVoice?.clear?.()
     input.value = ''
     input.style.height = '40px'
+    const label = typeof sessionName === 'function' ? sessionName(cur.w, cur.id) : ('Pane ' + (cur.slot + 1))
+    toast('Sent to ' + label)
   }
 
   function renderMobilePaneBar() {
@@ -257,14 +367,17 @@
     foot.before(strip)
   }
 
-  // Handle virtual keyboard height changes cleanly on iOS Safari & Android Chrome
+  // Keep mobile workspace pinned cleanly to the visible area above iOS/Android soft keyboards
   function syncVisualViewport() {
     if (!window.visualViewport) return
     const vv = window.visualViewport
     document.documentElement.style.setProperty('--vv-height', Math.round(vv.height) + 'px')
-    const kbOpen = isPhone() && (window.innerHeight - vv.height > 140)
+    document.documentElement.style.setProperty('--vv-top', Math.max(0, Math.round(vv.offsetTop)) + 'px')
+    const kbOpen = isPhone() && (window.innerHeight - vv.height > 120)
     document.body.classList.toggle('kbOpen', kbOpen)
-    if (kbOpen) window.scrollTo(0, 0)
+    if (kbOpen && document.body.classList.contains('inMobileWorkspace')) {
+      window.scrollTo(0, 0)
+    }
     const cur = activeSession()
     if (cur && !panMode && isPhone() && cur.w.boxes[cur.id]?.clientWidth) {
       cur.w.fits[cur.id]?.fit()
@@ -275,7 +388,6 @@
     window.visualViewport.addEventListener('scroll', syncVisualViewport)
   }
 
-  // Apply fresh PTY snapshots when waking phone or reconnecting WebSocket
   window.addEventListener('kin:pty-snapshot', event => {
     const snap = event.detail
     if (!snap) return
@@ -316,7 +428,6 @@
     }
   })
 
-  // Refresh mobile chrome safely without re-triggering the observer on our own DOM updates
   let chromeTimer = null
   const shellEl = document.getElementById('shell')
   const observerOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] }

@@ -108,6 +108,9 @@ if ('serviceWorker' in navigator) {
         case 'usage:changed':
           emit('usage:changed')
           break
+        case 'voice:changed':
+          emit('voice:changed')
+          break
         case 'toast':
           emit('app:toast', msg.message)
           break
@@ -215,6 +218,26 @@ if ('serviceWorker' in navigator) {
     },
     resized: listen('pty:resized'),
     promptInbox: (workspace, id, msgId) => api('/api/workspaces/inbox/prompt', 'POST', { workspace, id, msgId }),
+    voiceStatus: () => api('/api/voice/status'),
+    voiceTranscribe: async ({ blob, mimeType, prompt = '', language = '' }) => {
+      const headers = { 'Content-Type': mimeType || 'audio/webm' }
+      if (prompt) headers['X-Voice-Prompt'] = encodeURIComponent(prompt.slice(0, 800))
+      if (language) headers['X-Voice-Lang'] = language
+      const res = await fetch('/api/voice/transcribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: blob
+      })
+      if (res.status === 401) {
+        location.replace('/')
+        throw Error('Session expired. Pair this device again.')
+      }
+      const body = await res.json().catch(() => null)
+      if (!res.ok) throw Error(body?.error || `Whisper transcription failed (${res.status})`)
+      return body
+    },
+    voiceChanged: listen('voice:changed'),
     onToast: listen('app:toast'),
     onRequest: () => {},
     respond: () => {},
@@ -282,7 +305,11 @@ if ('serviceWorker' in navigator) {
     },
     powershell: async () => { throw Error('Use Quick terminal to open a PowerShell session remotely.') },
     fullscreenChanged: listen('fullscreen:changed'),
-    input: (workspace, id, data) => { wsSend({ type: 'pty:input', workspace, id, data }) },
+    input: (workspace, id, data) => {
+      if (!wsSend({ type: 'pty:input', workspace, id, data })) {
+        api('/api/workspaces/input', 'POST', { workspace, id, data, clientId }).catch(() => {})
+      }
+    },
     ack: () => {},
     resize: (workspace, id, cols, rows) => { wsSend({ type: 'pty:resize', workspace, id, cols, rows }) },
     changed: listen('log:changed'),

@@ -1,0 +1,292 @@
+'use strict'
+window.__KIN_REMOTE__ = true
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {})
+}
+
+;(function initKinRemote() {
+  const listeners = new Map()
+  const emit = (channel, data) => {
+    const set = listeners.get(channel)
+    if (!set) return
+    for (const fn of set) {
+      try { fn(data) } catch (err) { console.error('kin-remote listener error:', channel, err) }
+    }
+  }
+  const listen = channel => fn => {
+    if (!listeners.has(channel)) listeners.set(channel, new Set())
+    listeners.get(channel).add(fn)
+  }
+
+  let ws = null
+  let clientId = ''
+  let connectionState = 'connecting'
+  let reconnectDelay = 600
+  let reconnectTimer = null
+  let pingTimer = null
+  let deviceInfo = null
+
+  function setConnState(state) {
+    connectionState = state
+    window.dispatchEvent(new CustomEvent('kin:remote-connection', { detail: { state, clientId, device: deviceInfo } }))
+  }
+
+  async function api(route, method = 'GET', payload) {
+    const res = await fetch(route, {
+      method,
+      credentials: 'same-origin',
+      headers: payload !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: payload !== undefined ? JSON.stringify(payload) : undefined
+    })
+    if (res.status === 401) {
+      location.replace('/')
+      throw Error('Session expired. Pair this device again.')
+    }
+    const body = await res.json().catch(() => null)
+    if (!res.ok) throw Error(body?.error || `Request failed (${res.status})`)
+    return body
+  }
+
+  function wsSend(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify(obj)); return true } catch {}
+    }
+    return false
+  }
+
+  function connectWs() {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return
+    setConnState(clientId ? 'reconnecting' : 'connecting')
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const socket = new WebSocket(`${proto}//${location.host}/ws`)
+    ws = socket
+
+    socket.addEventListener('open', () => {
+      reconnectDelay = 600
+      setConnState('connected')
+      clearInterval(pingTimer)
+      pingTimer = setInterval(() => wsSend({ type: 'ping' }), 20000)
+    })
+
+    socket.addEventListener('message', event => {
+      let msg
+      try { msg = JSON.parse(event.data) } catch { return }
+      if (!msg || typeof msg !== 'object') return
+      switch (msg.type) {
+        case 'hello':
+          clientId = msg.clientId || ''
+          deviceInfo = msg.device || deviceInfo
+          setConnState('connected')
+          if (msg.store) emit('store:changed', msg.store)
+          if (msg.workspaces) emit('workspace:state', { reason: 'hello', workspaces: msg.workspaces })
+          window.dispatchEvent(new CustomEvent('kin:remote-reconnected'))
+          break
+        case 'pty:data':
+          emit('pty:data', { workspace: msg.workspace, id: msg.id, data: msg.data })
+          break
+        case 'pty:snapshot':
+          window.dispatchEvent(new CustomEvent('kin:pty-snapshot', { detail: msg }))
+          break
+        case 'pty:exit':
+          emit('pty:exit', { workspace: msg.workspace, id: msg.id, exitCode: msg.exitCode })
+          break
+        case 'pty:resized':
+          emit('pty:resized', msg)
+          break
+        case 'workspace:state':
+          emit('workspace:state', msg)
+          break
+        case 'store:changed':
+          emit('store:changed', msg.all)
+          break
+        case 'log:changed':
+          emit('log:changed')
+          break
+        case 'usage:changed':
+          emit('usage:changed')
+          break
+        case 'toast':
+          emit('app:toast', msg.message)
+          break
+      }
+    })
+
+    socket.addEventListener('close', event => {
+      clearInterval(pingTimer)
+      pingTimer = null
+      if (ws === socket) ws = null
+      if (event.code === 4001) {
+        location.replace('/')
+        return
+      }
+      setConnState('offline')
+      const wait = reconnectDelay
+      reconnectDelay = Math.min(8000, Math.round(reconnectDelay * 1.6))
+      reconnectTimer = setTimeout(connectWs, wait)
+    })
+
+    socket.addEventListener('error', () => {
+      try { socket.close() } catch {}
+    })
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
+      else window.dispatchEvent(new CustomEvent('kin:remote-reconnected'))
+    }
+  })
+  window.addEventListener('online', () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
+  })
+
+  async function remoteConfirm(options) {
+    if (typeof window.confirmDialog === 'function') return window.confirmDialog(options)
+    return window.confirm(options.title + (options.detail ? '\n\n' + options.detail : ''))
+  }
+
+  window.kinRemote = {
+    get state() { return connectionState },
+    get clientId() { return clientId },
+    get device() { return deviceInfo },
+    attach(workspace, id) { wsSend({ type: 'pty:attach', workspace, id }) },
+    releaseResize() { wsSend({ type: 'pty:releaseResize' }) },
+    reconnect() { connectWs() },
+    async logout() {
+      try { await api('/api/remote/logout', 'POST', {}) } catch {}
+      location.replace('/')
+    }
+  }
+
+  window.kin = {
+    origin: async folder => (await api('/api/issues/origin', 'POST', { folder })).slug,
+    issues: (repo, state, page) => api('/api/issues/list', 'POST', { repo, state, page }),
+    issueWeb: async (repo, number) => {
+      const url = number === 'new'
+        ? `https://github.com/${repo}/issues/new`
+        : `https://github.com/${repo}/issues/${number}`
+      if (await remoteConfirm({ title: 'Open GitHub in a new tab?', path: url, accept: 'Open GitHub', tone: 'cta', icon: 'arrow' })) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      }
+    },
+    openLink: async rawUrl => {
+      let parsed
+      try { parsed = new URL(rawUrl) } catch { throw Error('Invalid URL.') }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw Error('Only http and https links can be opened.')
+      if (await remoteConfirm({
+        title: 'Open link in a new tab?',
+        badge: parsed.host,
+        path: parsed.href,
+        detail: 'Links printed in terminal output can come from untrusted sources. Verify the destination before opening.',
+        accept: 'Open link', tone: 'cta', icon: 'arrow'
+      })) {
+        window.open(parsed.href, '_blank', 'noopener,noreferrer')
+      }
+    },
+    projectGithub: async folder => {
+      const slug = (await api('/api/issues/origin', 'POST', { folder })).slug
+      if (!slug) throw Error('No GitHub origin found for this project.')
+      window.open('https://github.com/' + slug, '_blank', 'noopener,noreferrer')
+    },
+    background: async () => ({ runInTray: true, startWithWindows: false }),
+    quit: async () => { throw Error('Quit Kintsugi from your PC desktop or tray icon.') },
+    initial: async () => {
+      const info = await api('/api/initial')
+      deviceInfo = info.device || null
+      connectWs()
+      return info
+    },
+    list: () => api('/api/log/list'),
+    change: (op, data) => api('/api/log/change', 'POST', { op, data }),
+    storeSet: (key, value) => api('/api/store/set', 'POST', { key, value }),
+    storeImport: async () => false,
+    storeChanged: listen('store:changed'),
+    workspaceList: async () => (await api('/api/workspaces')).workspaces,
+    workspaceLayout: (workspace, patch) => api('/api/workspaces/layout', 'POST', { workspace, ...patch }),
+    workspaceState: listen('workspace:state'),
+    snapshot: (workspace, id) => api(`/api/workspaces/${workspace}/sessions/${id}/snapshot`),
+    claimResize: (workspace, id, cols, rows) => {
+      wsSend({ type: 'pty:claimResize', workspace, id, cols, rows })
+    },
+    resized: listen('pty:resized'),
+    promptInbox: (workspace, id, msgId) => api('/api/workspaces/inbox/prompt', 'POST', { workspace, id, msgId }),
+    onToast: listen('app:toast'),
+    onRequest: () => {},
+    respond: () => {},
+    onConfirm: () => {},
+    confirmResult: () => {},
+    usage: async workspace => (await api('/api/workspaces/usage', 'POST', { workspace })).usage,
+    branches: async workspace => (await api('/api/workspaces/branches', 'POST', { workspace })).branches,
+    directory: () => {},
+    resolveFolder: async folder => (await api('/api/resolveFolder', 'POST', { folder })).cwd,
+    folder: async () => {
+      const entered = window.prompt('Enter the full folder path on your PC (e.g. C:\\GitHub\\my-repo):')
+      return entered ? entered.trim() : ''
+    },
+    copy: async text => {
+      if (typeof text !== 'string') return
+      try { await navigator.clipboard.writeText(text) } catch {}
+    },
+    paste: async () => {
+      try { return await navigator.clipboard.readText() } catch { return '' }
+    },
+    fullscreen: async value => {
+      try {
+        if (value && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen()
+        else if (!value && document.fullscreenElement) await document.exitFullscreen()
+      } catch {}
+    },
+    newSession: async (workspace, id, command, mode = 'park', resume = false, split = 'columns', slot = null) => {
+      const addingPane = mode === 'pane'
+      const ok = await remoteConfirm({
+        title: addingPane ? 'Add pane to workspace?' : 'Start another session?',
+        badge: command,
+        detail: addingPane
+          ? 'Opens a new pane in this workspace on your PC.'
+          : 'Parks the current session and starts a new one on your PC.',
+        accept: addingPane ? 'Add pane' : 'Start session',
+        tone: 'cta', icon: 'terminal'
+      })
+      if (!ok) return false
+      await api('/api/workspaces/session/new', 'POST', { workspace, id, command, mode, resume, split, slot, clientId })
+      return true
+    },
+    endSession: async (workspace, id, closeSlot = false) => {
+      const ok = await remoteConfirm({
+        title: 'End session ' + (id + 1) + '?',
+        detail: 'This will stop its shell and any running process on your PC.',
+        accept: 'Stop session', tone: 'danger', icon: 'alert'
+      })
+      if (!ok) return false
+      await api('/api/workspaces/session/stop', 'POST', { workspace, id, closeSlot })
+      return true
+    },
+    start: (workspace, folder, team, connected = false, resume = false, layout = null) =>
+      api('/api/workspaces/start', 'POST', { workspace: null, folder, team, connected, resume, layout, clientId }),
+    quickTerminal: (workspace, shellName = 'PowerShell', folder = '') =>
+      api('/api/workspaces/terminal', 'POST', { workspace: null, shellName, folder, clientId }),
+    stop: async workspace => {
+      const ok = await remoteConfirm({
+        title: 'Stop this workspace on your PC?',
+        detail: 'This stops its running shells and clears its workspace messages.',
+        accept: 'Stop workspace', tone: 'danger', icon: 'alert'
+      })
+      if (!ok) return false
+      await api('/api/workspaces/stop', 'POST', { workspace })
+      return true
+    },
+    powershell: async () => { throw Error('Use Quick terminal to open a PowerShell session remotely.') },
+    fullscreenChanged: listen('fullscreen:changed'),
+    input: (workspace, id, data) => { wsSend({ type: 'pty:input', workspace, id, data }) },
+    ack: () => {},
+    resize: (workspace, id, cols, rows) => { wsSend({ type: 'pty:resize', workspace, id, cols, rows }) },
+    changed: listen('log:changed'),
+    usageChanged: listen('usage:changed'),
+    output: listen('pty:data'),
+    exit: listen('pty:exit'),
+    open: listen('open')
+  }
+})()

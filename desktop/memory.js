@@ -64,7 +64,7 @@ function appendNote(w,id,{title,body}){
   const note={kind:'memory',id:crypto.randomUUID(),project:target,scope:projectKey(target),title:title.trim(),
     body,type:'Working note',author:sessionName(w,id),origin:'Kin MCP',shared:true,pinned:false,created:now,updated:now}
   rows.push(note)
-  localStorage.setItem('kin.projects.v1',JSON.stringify(rows))
+  kinStore.set('kin.projects.v1',JSON.stringify(rows))
   if(page==='memory'&&!modal.open&&projectKey(project)===note.scope&&!$('#findMemo')?.value&&!$('[data-memo] input:checked'))render()
   toast(note.author+' added a shared note to '+target.name)
   return {saved:true,title:note.title}

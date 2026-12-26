@@ -1,0 +1,19 @@
+{
+  "name": "Kintsugi Workspace",
+  "short_name": "Kintsugi",
+  "description": "Remote control for Kintsugi AI workspaces on your PC",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121211",
+  "theme_color": "#1b1916",
+  "icons": [
+    {
+      "src": "/remote/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

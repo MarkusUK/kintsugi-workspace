@@ -1,0 +1,499 @@
+/* Kintsugi Remote — Pairing screen, Laptop browser polish & Mobile Phone PWA */
+
+.remoteClient {
+  --caption-width: 0px;
+  --mobile-nav-h: 58px;
+}
+.remoteClient :is(.sidebarHead, .bar, main > .heading:first-child, main > .hero + .heading, main > .warning:first-child) {
+  app-region: initial;
+  user-select: auto;
+}
+.remoteClient main > .hero:first-child::before {
+  display: none;
+}
+
+/* Pairing screen */
+.remotePairBody {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(circle at top, #221d15 0%, #121211 65%);
+}
+.pairScreen {
+  width: min(440px, 100%);
+  padding: 0;
+}
+.pairCard {
+  padding: 28px 24px;
+  border-color: #5b4b32;
+  box-shadow: 0 22px 60px #000a;
+}
+.pairBrand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.pairBrand h1 {
+  font-size: 24px;
+  margin: 0;
+}
+.pairBrand p {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+.pairNotice {
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid #6b5736;
+  background: #231e16;
+  color: var(--accent);
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+.pairCard input[name=code] {
+  font: 600 20px/1.3 "Cascadia Mono", Consolas, monospace;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.pairSubmit {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  margin-top: 8px;
+}
+#pairError {
+  color: #ffb592;
+  font-size: 13px;
+  min-height: 18px;
+  margin: 10px 0 0;
+}
+.pairHint {
+  font-size: 13px;
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+/* Remote connection indicator pill */
+.remoteBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid #4d412d;
+  background: #201d17;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.remoteBadge i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.remoteBadge.reconnecting i {
+  background: #f4c56a;
+  animation: tabPulse 1.3s ease-in-out infinite;
+}
+.remoteBadge.offline {
+  border-color: #74453a;
+  color: #f1a68d;
+}
+.remoteBadge.offline i {
+  background: #f1a68d;
+}
+.remoteDisconnectBanner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #3a231d;
+  border-bottom: 1px solid #8a4c3e;
+  color: #ffded4;
+  font-size: 13px;
+}
+.remoteDisconnectBanner button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* Mobile composer + quick-key dock (hidden on desktop/laptop >= 900px) */
+#mobileTerminalDock {
+  display: none;
+}
+#mobileNav {
+  display: none;
+}
+.mobilePaneBar {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .remoteClient #shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+    min-height: 100dvh;
+  }
+  .remoteClient aside {
+    display: none !important;
+  }
+  .remoteClient main {
+    padding: 12px 14px calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 24px);
+  }
+  .remoteClient main .hero {
+    margin: -12px -14px 8px;
+    height: 132px;
+    padding: 0 14px;
+  }
+  .remoteClient main .hero h1 {
+    font-size: 26px;
+  }
+  .remoteClient main > :is(.heading, .warning):first-child,
+  .remoteClient main > .hero + .heading {
+    margin: -12px -14px 12px;
+    padding: 10px 14px;
+  }
+  .remoteClient .metrics,
+  .remoteClient .pair,
+  .remoteClient .settings,
+  .remoteClient .lower,
+  .remoteClient .lanes,
+  .remoteClient .memoGrid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .remoteClient .controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .remoteClient .headingLine {
+    grid-template-columns: 44px auto 1fr auto;
+    gap: 8px;
+  }
+  .remoteClient .headingLine > b,
+  .remoteClient .headingLine > .muted,
+  .remoteClient .headingLine > .result {
+    display: none;
+  }
+  .remoteClient .registry {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .remoteClient .layoutPicker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Bottom navigation bar */
+  #mobileNav:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 35;
+    min-height: var(--mobile-nav-h);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    background: #171614f2;
+    border-top: 1px solid #473c2b;
+    backdrop-filter: blur(12px);
+  }
+  #mobileNav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 46px;
+    padding: 4px 2px;
+    border-radius: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    background: transparent;
+    border: 0;
+    position: relative;
+  }
+  #mobileNav button .ico {
+    width: 19px;
+    height: 19px;
+  }
+  #mobileNav button.current {
+    color: var(--accent);
+    background: #272219;
+  }
+  #mobileNav .navBadge {
+    position: absolute;
+    top: 4px;
+    right: calc(50% - 16px);
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: var(--green);
+    color: #0e1410;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #mobileNav .navBadge.working {
+    background: #f4c56a;
+  }
+
+  /* Full-screen single-pane mobile workspace */
+  .remoteClient #workspace {
+    height: var(--vv-height, 100dvh);
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+  }
+  .remoteClient.kbOpen #workspace {
+    padding-bottom: 0;
+  }
+  .remoteClient.kbOpen #mobileNav {
+    display: none !important;
+  }
+  .remoteClient .workspaceBody {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .remoteClient .bar {
+    height: 44px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .remoteClient .bar [data-action="toggleSidebar"],
+  .remoteClient .bar [data-action="fullscreen"],
+  .remoteClient .bar [data-action="immersive"],
+  .remoteClient .bar [data-action="history"],
+  .remoteClient .bar .paneQuickSwitch,
+  .remoteClient .bar .home {
+    display: none !important;
+  }
+  .remoteClient .bar .row {
+    padding-left: 4px;
+    gap: 4px;
+  }
+  .remoteClient .bar .addPaneBtn,
+  .remoteClient .bar [data-action="stop"] {
+    padding: 5px 8px;
+    font-size: 12px;
+    min-height: 30px;
+  }
+
+  /* Mobile single-pane switcher + Fit/Pan bar */
+  .mobilePaneBar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    background: #171613;
+    border-bottom: 1px solid #352e23;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: none;
+  }
+  .mobilePaneBar::-webkit-scrollbar { display: none; }
+  .mobilePanePill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #443928;
+    background: #211e18;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .mobilePanePill.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on);
+    font-weight: 600;
+  }
+  .mobilePanePill .pillDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #68635b;
+  }
+  .mobilePanePill .pillDot.live { background: var(--green); }
+  .mobilePanePill.active .pillDot.live { background: #1d5e37; }
+  .mobilePanePill.working .pillDot.live {
+    background: #f4c56a;
+    animation: tabPulse 1.4s ease-in-out infinite;
+  }
+  .mobilePanePill.active.working .pillDot.live { background: var(--on); }
+  .mobilePanePill .pillMail {
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: #3a2f1d;
+    color: var(--accent);
+  }
+  .mobileFitBtn {
+    margin-left: auto;
+    flex: none;
+    min-height: 30px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid #4d412d;
+    background: #221f19;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .mobileFitBtn.panActive {
+    background: #17303a;
+    border-color: #4f92aa;
+    color: #9be5fb;
+  }
+
+  /* On mobile, only display the active pane cleanly */
+  .remoteClient #workspace .grid {
+    display: flex !important;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .remoteClient #workspace .grid .sizer {
+    display: none !important;
+  }
+  .remoteClient #workspace .grid article {
+    display: none;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+  }
+  .remoteClient #workspace .grid article.active {
+    display: flex;
+    flex-direction: column;
+  }
+  .remoteClient #workspace .grid article .strip {
+    padding: 4px 8px;
+    min-height: 34px;
+    gap: 6px;
+  }
+  .remoteClient #workspace .grid article .strip [data-action^="zoom:"] {
+    display: none;
+  }
+  .remoteClient.mobilePanMode #workspace .grid article.active .terminal {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Mobile Prompt Composer & Quick-Key Dock */
+  #mobileTerminalDock {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    background: #181714;
+    border-top: 1px solid #534530;
+    padding: 6px 8px;
+    gap: 6px;
+    z-index: 25;
+  }
+  .quickKeysRow {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .quickKeysRow::-webkit-scrollbar { display: none; }
+  .quickKeysRow[hidden] { display: none; }
+  .qkBtn {
+    flex: none;
+    min-height: 32px;
+    min-width: 38px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid #473d2e;
+    background: #24211b;
+    color: var(--text);
+    font: 600 12px/1 "Cascadia Mono", Consolas, monospace;
+    justify-content: center;
+  }
+  .qkBtn:active {
+    background: var(--accent);
+    color: var(--on);
+    border-color: var(--accent);
+  }
+  .qkBtn.qkDanger {
+    color: #f3a68c;
+    border-color: #6b4036;
+    background: #2b1d19;
+  }
+  .qkBtn.qkApprove {
+    color: #9ae4b1;
+    border-color: #365c43;
+    background: #19291f;
+  }
+  .composerRow {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .composerToggleKeys {
+    flex: none;
+    width: 38px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 9px;
+    border: 1px solid #4a3f2e;
+    background: #23201a;
+    color: var(--muted);
+    font: 700 11px/1 "Cascadia Mono", Consolas, monospace;
+    justify-content: center;
+  }
+  .composerToggleKeys.active {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: #2f281c;
+  }
+  #mobilePromptInput {
+    flex: 1 1 auto;
+    min-height: 40px;
+    max-height: 120px;
+    padding: 9px 12px;
+    margin: 0;
+    border-radius: 10px;
+    border: 1px solid #524530;
+    background: #10100f;
+    color: var(--text);
+    font: 15px/1.35 system-ui, -apple-system, sans-serif;
+    resize: none;
+    overflow-y: auto;
+  }
+  #mobilePromptInput:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+  .composerSendBtn {
+    flex: none;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 14px;
+  }
+}

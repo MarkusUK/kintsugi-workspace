@@ -1,14 +1,76 @@
 'use strict'
-// The working set belongs to this desktop profile. Logs and terminal output never enter it automatically.
+// Shared project state syncs through the Kin host store so desktop and remote clients stay aligned.
+const kinStore=(()=>{
+  let cache=Object.create(null), hydrated=false
+  const isRemote=()=>!!window.__KIN_REMOTE__
+  function hydrate(all){
+    cache=Object.create(null)
+    if(all&&typeof all==='object'){
+      for(const [k,v] of Object.entries(all))cache[k]=v
+    }
+    hydrated=true
+    if(!isRemote()){
+      for(const [k,v] of Object.entries(cache)){
+        try{localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v))}catch{}
+      }
+    }
+  }
+  function get(key){
+    if(Object.hasOwn(cache,key))return cache[key]
+    if(!hydrated&&!isRemote()){
+      try{return localStorage.getItem(key)}catch{}
+    }
+    return null
+  }
+  function set(key,value){
+    if(value===null||value===undefined){
+      delete cache[key]
+      if(!isRemote()){try{localStorage.removeItem(key)}catch{}}
+      kin.storeSet?.(key,null)?.catch?.(()=>{})
+      return
+    }
+    cache[key]=value
+    if(!isRemote()){
+      try{localStorage.setItem(key,typeof value==='string'?value:JSON.stringify(value))}catch{}
+    }
+    kin.storeSet?.(key,value)?.catch?.(()=>{})
+  }
+  function migrateLocalStorage(){
+    if(isRemote()||!kin.storeImport)return
+    const found={}
+    try{
+      for(let i=0;i<localStorage.length;i++){
+        const k=localStorage.key(i)
+        if(k==='kin.projects.v1'||k==='kin.folders.v1'||k==='kin.pinnedProjects.v1'||k==='lastFolder'||k?.startsWith('providers:')){
+          if(!Object.hasOwn(cache,k)){
+            const v=localStorage.getItem(k)
+            if(v!==null)found[k]=v
+          }
+        }
+      }
+    }catch{}
+    if(Object.keys(found).length)kin.storeImport(found).catch(()=>{})
+  }
+  return {hydrate,get,set,migrateLocalStorage}
+})()
+kin.storeChanged?.(all=>{
+  kinStore.hydrate(all)
+  data.repos=withFolders(logRepos)
+  if(page==='workspace')renderShortcuts()
+  else if(!modal.open)render()
+  else sidebar()
+})
 const folderList=()=>{
   try{
-    const list=JSON.parse(localStorage.getItem('kin.folders.v1')||'[]')
+    const raw=kinStore.get('kin.folders.v1')
+    const list=Array.isArray(raw)?raw:JSON.parse(raw||'[]')
     return Array.isArray(list)?list:[]
   }catch{return []}
 }
 const pinnedProjectKeys=()=>{
   try{
-    const list=JSON.parse(localStorage.getItem('kin.pinnedProjects.v1')||'[]')
+    const raw=kinStore.get('kin.pinnedProjects.v1')
+    const list=Array.isArray(raw)?raw:JSON.parse(raw||'[]')
     return Array.isArray(list)?list:[]
   }catch{return []}
 }
@@ -16,7 +78,7 @@ const isProjectPinned=row=>pinnedProjectKeys().includes(keyOf(row))
 function toggleProjectPin(key){
   const list=pinnedProjectKeys()
   const next=list.includes(key)?list.filter(k=>k!==key):[key,...list]
-  try{localStorage.setItem('kin.pinnedProjects.v1',JSON.stringify(next))}
+  try{kinStore.set('kin.pinnedProjects.v1',JSON.stringify(next))}
   catch{toast('Could not save pinned projects.');return}
   render()
 }
@@ -32,7 +94,7 @@ function withFolders(repos){
   return [...pinned,...all.values()]
 }
 function saveFolders(list){
-  localStorage.setItem('kin.folders.v1',JSON.stringify(list))
+  kinStore.set('kin.folders.v1',JSON.stringify(list))
   data.repos=withFolders(logRepos)
 }
 async function addProject(){
@@ -56,7 +118,8 @@ function setProject(value){
 }
 function records(){
   try{
-    const saved=JSON.parse(localStorage.getItem('kin.projects.v1')||'[]')
+    const raw=kinStore.get('kin.projects.v1')
+    const saved=Array.isArray(raw)?raw:JSON.parse(raw||'[]')
     return Array.isArray(saved)?saved:[]
   }catch{return []}
 }
@@ -88,7 +151,7 @@ function storeItem(fields,id,kind=page){
   saveRecords(rows)
 }
 function saveRecords(rows){
-  try{localStorage.setItem('kin.projects.v1',JSON.stringify(rows))}
+  try{kinStore.set('kin.projects.v1',JSON.stringify(rows))}
   catch{throw Error('Unable to save to this profile. Check available storage.')}
   modal.close()
   render()

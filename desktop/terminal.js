@@ -8,6 +8,8 @@ const layouts={
   trio:{name:'Three panes',panes:['Top','Bottom left','Bottom right']},
   quad:{name:'Four panes',panes:['Top left','Top right','Bottom left','Bottom right']}
 }
+// ConPTY win32-input-mode Escape key down and up: VK_ESCAPE, scan code 1, char 27.
+const escapeKey='\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_'
 const workspaceFor=path=>path?[...teams.values()].find(w=>w.kind!=='terminal'&&keyOf(teamProject(w))===keyOf({repoPath:path})):null
 function commandOptions(selected){
   const missing=selected&&!commands.includes(selected)
@@ -17,7 +19,7 @@ function commandOptions(selected){
 const work=$('#workspace')
 // Keep the displayed path bound to the clicked card even if Log refreshes.
 function chooseWorkspace(fullscreen=false,preferred=''){
-  const recent=localStorage.getItem('lastFolder')
+  const recent=kinStore.get('lastFolder')
   const current=preferred||repo()?.repoPath||recent
   const choices=new Map()
   for(const dir of [current,recent]){
@@ -62,6 +64,10 @@ function chooseWorkspace(fullscreen=false,preferred=''){
 
 function readLayout(prefix,cwd){
   const key=prefix+keyOf({repoPath:cwd})
+  if(prefix==='providers:'){
+    const stored=kinStore.get(key)??kinStore.get(prefix+cwd)
+    if(stored!==null&&stored!==undefined)return typeof stored==='string'?stored:JSON.stringify(stored)
+  }
   return localStorage.getItem(key)??localStorage.getItem(prefix+cwd)
 }
 async function launch(path='',fullscreen=false){
@@ -247,6 +253,7 @@ async function startQuickTerminal(shellName='PowerShell'){
   let result
   try{result=await kin.quickTerminal(w.id,shell)}
   finally{starting=null}
+  if(result.workspace&&result.workspace!==w.id){w.id=result.workspace;if(w.id>serial)serial=w.id}
   w.cwd=result.cwd
   teams.set(w.id,w)
   w.root.className='workspaceBody terminalWorkspace'
@@ -305,18 +312,19 @@ async function startTeam(values){
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
-  try {result=await kin.start(w.id,values.cwd,providers,w.connected,w.resume)}
+  try {result=await kin.start(w.id,values.cwd,providers,w.connected,w.resume,layout)}
   finally {starting=null}
   if(result.existing)return resume(teams.get(result.existing),!!values.fullscreen)
   const {cwd}=result
+  if(result.workspace&&result.workspace!==w.id){w.id=result.workspace;if(w.id>serial)serial=w.id}
   w.cwd=cwd
   teams.set(w.id,w)
   try{
-    localStorage.setItem('lastFolder',cwd)
+    kinStore.set('lastFolder',cwd)
     const key='providers:'+keyOf({repoPath:cwd})
-    if(values.remember)localStorage.setItem(key,JSON.stringify({layout,providers,connected:w.connected,resume:w.resume}))
-    else localStorage.removeItem(key)
-    if(key!=='providers:'+cwd)localStorage.removeItem('providers:'+cwd)
+    if(values.remember)kinStore.set(key,JSON.stringify({layout,providers,connected:w.connected,resume:w.resume}))
+    else kinStore.set(key,null)
+    if(key!=='providers:'+cwd)kinStore.set('providers:'+cwd,null)
   }catch{toast('Could not save launch preferences.')}
   w.root.className='workspaceBody'
   w.root.innerHTML=workspaceBar(w)
@@ -326,6 +334,7 @@ async function startTeam(values){
   focusPane(w.active)
 }
 function installTerminal(workspace,i,box){
+    if(workspace.terms[i])return
     workspace.boxes[i]=box
     const colors=getComputedStyle(document.documentElement)
     let hoveredLink='', interceptLinkUp=false
@@ -383,6 +392,13 @@ function installTerminal(workspace,i,box){
         if(e.type==='keydown')term.input('\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_',true)
         return false
       }
+      if(e.key==='Escape'&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.isComposing){
+        // A lone ESC byte merges with the next sequence in ConPTY, such as a mouse report
+        // from a CLI with mouse tracking, and the key is lost. Send a complete key event.
+        e.preventDefault()
+        if(e.type==='keydown')term.input(escapeKey,true)
+        return false
+      }
       if(e.ctrlKey&&e.key.toLowerCase()==='c'&&(term.hasSelection()||e.shiftKey)){
         if(e.type==='keydown'&&term.hasSelection())kin.copy(term.getSelection())
         e.preventDefault()
@@ -431,11 +447,16 @@ function installTerminal(workspace,i,box){
       event.stopImmediatePropagation()
       pasteText(event.clipboardData?.getData('text/plain'))
     },true)
-    const observer=new ResizeObserver(()=>{if(box.clientWidth&&box.clientHeight)fit.fit()})
+    const observer=new ResizeObserver(()=>{
+      if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)return
+      if(box.clientWidth&&box.clientHeight)fit.fit()
+    })
     observer.observe(box)
     workspace.observers[i]=observer
-    fit.fit()
-    kin.resize(workspace.id,i,term.cols,term.rows)
+    if(!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)){
+      fit.fit()
+      kin.resize(workspace.id,i,term.cols,term.rows)
+    }
     workspace.pending[i].forEach(chunk=>term.write(chunk,()=>kin.ack(workspace.id,i,chunk.length)))
     workspace.pending[i]=[]
 }
@@ -621,6 +642,14 @@ function promptInboxMessage(slot,msgId){
   const id=w.slots[slot]
   const m=w.messages.find(item=>item.id===msgId&&item.to===id)
   if(!m||!w.alive[id]||!isAgentSession(w,id))return
+  closeInboxMenu()
+  focusPane(slot)
+  if(kin.promptInbox){
+    kin.promptInbox(w.id,id,m.id).then(()=>{
+      toast(`Prompted ${sessionName(w,id)} to review message #${m.id}`)
+    }).catch(report)
+    return
+  }
   const stamp=formatInboxStamp(m.time)
   const preview=m.body.slice(0,INBOX_PREVIEW_LIMIT).replace(/\s+/g,' ').trim()
   const prompt=hasTools(w,id)
@@ -628,9 +657,7 @@ function promptInboxMessage(slot,msgId){
     :`Message #${m.id} from ${m.sender} (${stamp}): ${preview}`
   m.prompted=true
   m.read=true
-  closeInboxMenu()
   updateStrips(w)
-  focusPane(slot)
   kin.input(w.id,id,prompt)
   setTimeout(()=>{if(w.alive[id])kin.input(w.id,id,'\r')},60)
   toast(`Prompted ${sessionName(w,id)} to review message #${m.id}`)
@@ -730,6 +757,7 @@ function sessionMenu(slot){
 
 async function newSession(w,slot,command){
   const id=w.providers.length
+  w.mutatingSession=id
   w.pending[id]=[]
   w.alive[id]=true
   w.paneStartedAt[id]=Date.now()
@@ -737,21 +765,22 @@ async function newSession(w,slot,command){
   w.lastInputEnter[id]=false
   w.busyUntil[id]=0
   try{
-    if(!await kin.newSession(w.id,id,command))return
+    if(!await kin.newSession(w.id,id,command,'park',false,'columns',slot))return
     w.providers[id]=command
+    const box=w.boxes[id]||document.createElement('div')
+    box.className='terminal'
+    box.id='term'+id
+    w.boxes[id]=box
+    attachSession(slot,id,w)
+    installTerminal(w,id,box)
+    refreshLimits(w)
+    refreshBranches(w)
+    refreshWorkspaceIndicators()
+    if(w===team)focusPane(slot)
   }finally{
+    w.mutatingSession=null
     if(!w.providers[id])w.alive[id]=false
   }
-  const box=document.createElement('div')
-  box.className='terminal'
-  box.id='term'+id
-  w.boxes[id]=box
-  attachSession(slot,id,w)
-  installTerminal(w,id,box)
-  refreshLimits(w)
-  refreshBranches(w)
-  refreshWorkspaceIndicators()
-  if(w===team)focusPane(slot)
 }
 function attachSession(slot,id,w=team){
   closeMenu()
@@ -766,6 +795,7 @@ function attachSession(slot,id,w=team){
     if(index!==-1)panes[index].append(w.boxes[w.slots[index]])
   }
   updateStrips(w)
+  kin.workspaceLayout?.(w.id,{layout:w.layout,twoPaneLayout:w.twoPaneLayout,slots:w.slots})?.catch?.(()=>{})
   if(w===team)focusPane(slot)
 }
 async function openAddPane(){
@@ -828,6 +858,7 @@ async function addPane(w,target,split,resumeChecked){
     w.zoom=-1
     w.slots.push(id)
     rebuildWorkspaceGrid(w)
+    kin.workspaceLayout?.(w.id,{layout:w.layout,twoPaneLayout:w.twoPaneLayout,slots:w.slots})?.catch?.(()=>{})
     if(w===team)focusPane(w.slots.length-1)
     return
   }
@@ -835,6 +866,7 @@ async function addPane(w,target,split,resumeChecked){
   const id=w.providers.length
   const alreadyHas=w.providers.some((p,i)=>p===command&&w.alive[i])
   const resumeMode=resumeChecked?(alreadyHas?'picker':'last'):false
+  w.mutatingSession=id
   w.pending[id]=[]
   w.alive[id]=true
   w.paneStartedAt[id]=Date.now()
@@ -842,25 +874,26 @@ async function addPane(w,target,split,resumeChecked){
   w.lastInputEnter[id]=false
   w.busyUntil[id]=0
   try{
-    if(!await kin.newSession(w.id,id,command,'pane',resumeMode))return
+    if(!await kin.newSession(w.id,id,command,'pane',resumeMode,split||'columns'))return
     w.providers[id]=command
+    const box=w.boxes[id]||document.createElement('div')
+    box.className='terminal'
+    box.id='term'+id
+    w.boxes[id]=box
+    w.layout=nextLayout
+    w.zoom=-1
+    if(!w.slots.includes(id))w.slots.push(id)
+    rebuildWorkspaceGrid(w)
+    installTerminal(w,id,box)
+    refreshLimits(w)
+    refreshBranches(w)
+    renderWorkspaceTabs(w)
+    refreshWorkspaceIndicators()
+    if(w===team)focusPane(w.slots.length-1)
   }finally{
+    w.mutatingSession=null
     if(!w.providers[id])w.alive[id]=false
   }
-  const box=document.createElement('div')
-  box.className='terminal'
-  box.id='term'+id
-  w.boxes[id]=box
-  w.layout=nextLayout
-  w.zoom=-1
-  w.slots.push(id)
-  rebuildWorkspaceGrid(w)
-  installTerminal(w,id,box)
-  refreshLimits(w)
-  refreshBranches(w)
-  renderWorkspaceTabs(w)
-  refreshWorkspaceIndicators()
-  if(w===team)focusPane(w.slots.length-1)
 }
 async function closePane(slot){
   const w=team
@@ -868,24 +901,30 @@ async function closePane(slot){
   closeMenu()
   closeInboxMenu()
   const id=w.slots[slot]
-  if(w.alive[id]&&!await kin.endSession(w.id,id))return
-  w.alive[id]=false
-  if(w.busyUntil)w.busyUntil[id]=0
-  syncWorkspaceActivity(w)
-  w.observers[id]?.disconnect()
-  w.terms[id]?.dispose()
-  w.boxes[id]?.remove()
-  for(const list of [w.providers,w.terms,w.observers,w.fits,w.boxes,w.limits,w.branches])delete list[id]
-  w.slots.splice(slot,1)
-  if(w.zoom===slot||w.slots.length===1)w.zoom=-1
-  else if(w.zoom>slot)w.zoom--
-  w.active=Math.min(w.active,w.slots.length-1)
-  const count=w.slots.length
-  w.layout=count===1?'single':count===2?(w.twoPaneLayout||'columns'):'trio'
-  rebuildWorkspaceGrid(w)
-  renderWorkspaceTabs(w)
-  refreshWorkspaceIndicators()
-  if(w===team)focusPane(w.active)
+  w.mutatingSession=id
+  try{
+    if(w.alive[id]&&!await kin.endSession(w.id,id,true))return
+    w.alive[id]=false
+    if(w.busyUntil)w.busyUntil[id]=0
+    syncWorkspaceActivity(w)
+    w.observers[id]?.disconnect()
+    w.terms[id]?.dispose()
+    w.boxes[id]?.remove()
+    for(const list of [w.providers,w.terms,w.observers,w.fits,w.boxes,w.limits,w.branches])delete list[id]
+    w.slots.splice(slot,1)
+    if(w.zoom===slot||w.slots.length===1)w.zoom=-1
+    else if(w.zoom>slot)w.zoom--
+    w.active=Math.min(w.active,w.slots.length-1)
+    const count=w.slots.length
+    w.layout=count===1?'single':count===2?(w.twoPaneLayout||'columns'):'trio'
+    rebuildWorkspaceGrid(w)
+    kin.workspaceLayout?.(w.id,{layout:w.layout,twoPaneLayout:w.twoPaneLayout,slots:w.slots})?.catch?.(()=>{})
+    renderWorkspaceTabs(w)
+    refreshWorkspaceIndicators()
+    if(w===team)focusPane(w.active)
+  }finally{
+    w.mutatingSession=null
+  }
 }
 async function endSession(slot,id){
   const w=team
@@ -944,12 +983,18 @@ function resume(w=team,fullscreen=isFullscreen()){
   focusPane(w.active)
 }
 function focusPane(i){
-  team.active=i
+  if(!team)return
+  team.active=Math.max(0,Math.min(i,team.slots.length-1))
   // Refit the newly attached session even if its box was hidden at the last resize.
-  const id=team.slots[i]
-  if(team.boxes[id]?.clientWidth)team.fits[id]?.fit()
-  work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===i))
-  team.terms[team.slots[i]]?.focus()
+  const id=team.slots[team.active]
+  const panMode=!!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)
+  if(!panMode&&team.boxes[id]?.clientWidth){
+    team.fits[id]?.fit()
+    const t=team.terms[id]
+    if(t&&!window.__KIN_REMOTE__)kin.claimResize?.(team.id,id,t.cols,t.rows)
+  }
+  work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===team.active))
+  if(!(window.__KIN_REMOTE__&&window.innerWidth<900))team.terms[id]?.focus()
 }
 function applyZoom(zoom,focusTarget){
   team.zoom=zoom
@@ -1182,12 +1227,199 @@ document.addEventListener('visibilitychange',()=>{whenVisible();if(!document.hid
 kin.changed(whenVisible)
 kin.usageChanged(()=>refreshLimits(team))
 kin.open(args=>launch(args.path,args.fullscreen).catch(report))
+function hydrateTerminalSnapshot(w,id){
+  if(!kin.snapshot)return
+  kin.snapshot(w.id,id).then(snap=>{
+    const term=w.terms[id]
+    if(!snap||!term||teams.get(w.id)!==w)return
+    if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900&&snap.cols&&snap.rows){
+      try{term.resize(snap.cols,snap.rows)}catch{}
+    }
+    if(snap.data){
+      term.reset()
+      term.write(snap.data)
+    }
+  }).catch(()=>{})
+}
+function attachRemoteWorkspace(remote){
+  if(remote.id>serial)serial=remote.id
+  const isTerm=remote.kind==='terminal'
+  const layout=isTerm?'single':(Object.hasOwn(layouts,remote.layout)?remote.layout:'single')
+  const w={
+    id:remote.id,
+    cwd:remote.cwd,
+    kind:remote.kind,
+    shellName:remote.shellName||remote.providers[0]||'PowerShell',
+    layout,
+    twoPaneLayout:remote.twoPaneLayout||'columns',
+    connected:!!remote.connected,
+    resume:!!remote.resume,
+    providers:remote.providers.slice(),
+    paneNames:layouts[layout].panes,
+    slots:remote.slots.slice(),
+    boxes:[],
+    alive:remote.alive.slice(),
+    terms:[],
+    fits:[],
+    limits:remote.limits?remote.limits.slice():[],
+    branches:remote.branches?remote.branches.slice():[],
+    observers:[],
+    pending:remote.providers.map(()=>[]),
+    active:0,
+    zoom:-1,
+    messages:remote.messages?remote.messages.map(m=>({...m})):[],
+    startedAt:remote.startedAt||Date.now(),
+    paneStartedAt:remote.paneStartedAt?remote.paneStartedAt.slice():[],
+    lastInputAt:remote.providers.map(()=>0),
+    lastInputEnter:remote.providers.map(()=>false),
+    busyUntil:remote.busyUntil?remote.busyUntil.slice():[],
+    working:false,
+    busyTimer:null,
+    dims:remote.dims||{},
+    controllers:remote.controllers||{},
+    root:document.createElement('div')
+  }
+  teams.set(w.id,w)
+  if(isTerm){
+    w.root.className='workspaceBody terminalWorkspace'
+    w.root.innerHTML=`${workspaceBar(w)}
+      <div class="grid single"><article data-pane="0"><div class="strip">
+      <span class="termTitle">${icon('terminal')}<span>${h(w.shellName)}</span></span><span class="paneBranch" hidden></span><span class="state"></span><span class="limit" hidden></span>
+      </div><div class="terminal" id="term0"></div></article></div>`
+    installTerminal(w,0,w.root.querySelector('#term0'))
+    hydrateTerminalSnapshot(w,0)
+  }else{
+    w.root.className='workspaceBody'
+    w.root.innerHTML=workspaceBar(w)
+    rebuildWorkspaceGrid(w)
+    w.providers.forEach((name,id)=>{
+      if(!name)return
+      let box=w.boxes[id]
+      if(!box){
+        box=document.createElement('div')
+        box.className='terminal'
+        box.id='term'+id
+        w.boxes[id]=box
+      }
+      installTerminal(w,id,box)
+      hydrateTerminalSnapshot(w,id)
+    })
+  }
+  syncWorkspaceActivity(w)
+  return w
+}
+function syncWorkspacesFromHost(list){
+  if(!Array.isArray(list))return
+  const seen=new Set()
+  let structureChanged=false
+  for(const remote of list){
+    if(remote.id>serial)serial=remote.id
+    seen.add(remote.id)
+    if(starting?.id===remote.id)continue
+    let w=teams.get(remote.id)
+    if(!w){
+      attachRemoteWorkspace(remote)
+      structureChanged=true
+      continue
+    }
+    w.connected=!!remote.connected
+    w.dims=remote.dims||w.dims||{}
+    w.controllers=remote.controllers||w.controllers||{}
+    if(Array.isArray(remote.messages))w.messages=remote.messages.map(m=>({...m}))
+    if(Array.isArray(remote.busyUntil))w.busyUntil=remote.busyUntil.slice()
+    if(Array.isArray(remote.branches)&&remote.branches.length)w.branches=remote.branches.slice()
+    if(Array.isArray(remote.limits)&&remote.limits.length)w.limits=remote.limits.slice()
+    if(w.mutatingSession!=null){
+      updateStrips(w)
+      syncWorkspaceActivity(w)
+      continue
+    }
+    for(let i=0;i<remote.providers.length;i++){
+      if(remote.providers[i]&&!w.providers[i]){
+        w.providers[i]=remote.providers[i]
+        w.alive[i]=!!remote.alive[i]
+        w.pending[i]=w.pending[i]||[]
+        if(!w.terms[i]){
+          let box=w.boxes[i]
+          if(!box){
+            box=document.createElement('div')
+            box.className='terminal'
+            box.id='term'+i
+            w.boxes[i]=box
+          }
+          installTerminal(w,i,box)
+          hydrateTerminalSnapshot(w,i)
+        }
+        structureChanged=true
+      }
+      if(i<remote.alive.length)w.alive[i]=!!remote.alive[i]
+    }
+    const slotsChanged=remote.kind!=='terminal'&&
+      (remote.layout!==w.layout||remote.slots.length!==w.slots.length||remote.slots.some((s,idx)=>w.slots[idx]!==s))
+    if(slotsChanged&&Object.hasOwn(layouts,remote.layout)){
+      w.layout=remote.layout
+      w.twoPaneLayout=remote.twoPaneLayout||w.twoPaneLayout
+      w.slots=remote.slots.slice()
+      if(w.zoom>=w.slots.length)w.zoom=-1
+      w.active=Math.min(w.active,w.slots.length-1)
+      rebuildWorkspaceGrid(w)
+      structureChanged=true
+    }
+    updateStrips(w)
+    syncWorkspaceActivity(w)
+  }
+  for(const [id,w] of [...teams.entries()]){
+    if(seen.has(id)||starting?.id===id)continue
+    clearTimeout(w.busyTimer)
+    w.observers.forEach(o=>o?.disconnect())
+    w.terms.forEach(t=>t?.dispose())
+    teams.delete(id)
+    structureChanged=true
+    if(team===w){
+      team=teams.values().next().value||null
+      if(page==='workspace'){
+        if(team)resume(team,isFullscreen())
+        else{
+          work.replaceChildren()
+          work.className=''
+          navigate('dashboard')
+        }
+      }
+    }
+  }
+  if(team)renderWorkspaceTabs(team)
+  if(structureChanged){
+    refreshWorkspaceIndicators()
+    if(page==='dashboard'||page==='project'||page==='repositories')render()
+  }
+  window.dispatchEvent(new CustomEvent('kin:workspaces-synced'))
+}
+kin.workspaceState?.(payload=>{
+  if(payload?.workspaces)syncWorkspacesFromHost(payload.workspaces)
+})
+kin.resized?.(({workspace,id,cols,rows,controllerId})=>{
+  const w=teams.get(workspace)
+  if(!w)return
+  w.dims=w.dims||{}
+  w.dims[id]={cols,rows}
+  w.controllers=w.controllers||{}
+  w.controllers[id]=controllerId
+  if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900&&w.terms[id]){
+    try{w.terms[id].resize(cols,rows)}catch{}
+  }
+  window.dispatchEvent(new CustomEvent('kin:pty-resized',{detail:{workspace,id,cols,rows,controllerId}}))
+})
 kin.initial().then(info=>{
   appVersion=info.version
   commands=info.commands
   if(Array.isArray(info.shells)&&info.shells.length)quickShellNames=info.shells
   background=info.background
+  if(info.store)kinStore.hydrate(info.store)
+  kinStore.migrateLocalStorage()
   data.repos=withFolders([])
+  if(Array.isArray(info.workspaces)&&info.workspaces.length){
+    syncWorkspacesFromHost(info.workspaces)
+  }
   refresh()
   setInterval(whenVisible,20000)
   if(info.notice)toast(info.notice)

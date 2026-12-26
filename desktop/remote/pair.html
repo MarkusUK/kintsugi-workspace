@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b1916">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kintsugi">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/remote/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/remote/icon.svg">
+<title>Pair Device · Kintsugi Remote</title>
+<link rel="stylesheet" href="/design/concepts/style.css">
+<link rel="stylesheet" href="/desktop/desktop.css">
+<link rel="stylesheet" href="/remote/mobile.css">
+<script defer src="/remote/pair.js"></script>
+</head>
+<body class="v1 remotePairBody">
+<main class="pairScreen">
+  <section class="panel pairCard">
+    <div class="pairBrand">
+      <img src="/remote/icon.svg" alt="" width="44" height="44">
+      <div>
+        <h1>Kintsugi Remote</h1>
+        <p class="muted">Connect this device to your PC's live AI workspaces.</p>
+      </div>
+    </div>
+    <div id="pairAuto" class="pairNotice" hidden>Pairing this device with your PC…</div>
+    <form id="pairForm">
+      <label>Pairing code from Settings → Remote Access
+        <input name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABC-123" required>
+      </label>
+      <label>Device name (optional)
+        <input name="name" maxlength="60" placeholder="e.g. Markus iPhone or Bed Laptop">
+      </label>
+      <button class="cta pairSubmit" type="submit">Pair this device</button>
+      <p id="pairError" role="alert"></p>
+    </form>
+    <p class="muted pairHint">On your PC, open <strong>Kintsugi → Settings → Remote Access</strong> and click <strong>Pair new device</strong> to scan a QR code or get a 6-character code.</p>
+  </section>
+</main>
+</body>
+</html>

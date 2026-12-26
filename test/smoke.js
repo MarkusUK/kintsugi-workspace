@@ -406,6 +406,34 @@ async function smoke() {
     await p.locator('#confirmDialog').waitFor({state:'hidden'})
     assert.equal(await app.evaluate(()=>globalThis.testTerminalUrl),'https://example.org/docs')
     console.log('PASS Ctrl+V pastes a URL, multiline paste and terminal links use Kin-themed confirmations')
+    // CLIs with mouse tracking (Codex) receive a report on every mouse move. When a lone ESC byte
+    // and a report arrive in one ConPTY read they merge and the Escape key is lost, so Kin sends
+    // a complete key event. Check the key press, then force the merged read with one write.
+    const readKey=marker=>`'${marker}'+'READY'; $k=$Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown'); '${marker}KEY'+$k.VirtualKeyCode`
+    const rowsHave=text=>p.waitForFunction(text=>document.querySelector('#term0 .xterm-rows').textContent.includes(text),text)
+    await app.evaluate(({ipcMain})=>{
+      globalThis.escapeInputs=[]
+      globalThis.recordEscape=(_event,_workspace,_id,data)=>globalThis.escapeInputs.push(data)
+      ipcMain.on('pty:input',globalThis.recordEscape)
+    })
+    await p.evaluate(()=>focusPane(0))
+    await p.keyboard.type(readKey('ESCA'))
+    await p.keyboard.press('Enter')
+    await rowsHave('ESCAREADY')
+    await p.waitForTimeout(500)
+    await app.evaluate(()=>{globalThis.escapeInputs=[]})
+    await p.keyboard.press('Escape')
+    await rowsHave('ESCAKEY27')
+    const escapeKey=(await app.evaluate(()=>globalThis.escapeInputs))[0]
+    assert.equal(escapeKey,'\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_')
+    await app.evaluate(({ipcMain})=>ipcMain.removeListener('pty:input',globalThis.recordEscape))
+    await p.keyboard.type(readKey('ESCB'))
+    await p.keyboard.press('Enter')
+    await rowsHave('ESCBREADY')
+    await p.waitForTimeout(500)
+    await p.evaluate(data=>kin.input(team.id,team.slots[0],data),escapeKey+'\x1b[<35;20;8M')
+    await rowsHave('ESCBKEY27')
+    console.log('PASS Escape reaches console apps even when a mouse report follows it')
     await shot('typing')
     await onRight(0)
     await click('zoom:0')

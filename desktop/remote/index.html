@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b1916">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kintsugi">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/remote/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/remote/icon.svg">
+<title>Kintsugi Remote</title>
+<link rel="stylesheet" href="/design/concepts/style.css">
+<link rel="stylesheet" href="/node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="/desktop/desktop.css">
+<link rel="stylesheet" href="/remote/mobile.css">
+<script defer src="/remote/kin-remote.js"></script>
+<script defer src="/design/concepts/art.js"></script>
+<script defer src="/node_modules/marked/lib/marked.umd.js"></script>
+<script defer src="/node_modules/dompurify/dist/purify.min.js"></script>
+<script defer src="/node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script defer src="/node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script defer src="/desktop/icons.js"></script>
+<script defer src="/desktop/dashboard.js"></script>
+<script defer src="/desktop/projects.js"></script>
+<script defer src="/desktop/board.js"></script>
+<script defer src="/desktop/issues.js"></script>
+<script defer src="/desktop/memory.js"></script>
+<script defer src="/desktop/messages.js"></script>
+<script defer src="/desktop/terminal.js"></script>
+<script defer src="/remote/mobile.js"></script>
+</head>
+<body class="v1 remoteClient">
+<div id="shell"><aside></aside><main><p class="empty">Connecting to your PC…</p></main>
+<section id="workspace" hidden></section></div>
+<dialog aria-labelledby="dialog-title"></dialog>
+<dialog id="confirmDialog" aria-labelledby="confirm-title"></dialog>
+<div id="toast" role="status"></div>
+<nav id="mobileNav" aria-label="Mobile navigation" hidden></nav>
+</body>
+</html>

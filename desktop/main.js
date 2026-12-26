@@ -3,24 +3,30 @@ const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nat
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
+const QRCode = require('qrcode')
 const { LogClient } = require('./log-client')
-const {branch,local} = require('./branch')
 const github = require('./github')
+const { preferences, trayIcon } = require('./background')
+const { createStore } = require('./store')
+const { createWorkspaceHost } = require('./workspace-host')
+const { createRemoteAuth } = require('./remote-auth')
+const { createRemoteServer } = require('./remote-server')
+const { getTailscaleStatus, configureTailscaleServe, disableTailscaleServe } = require('./tailscale')
+const { randomUUID } = require('node:crypto')
+
 const page = path.join(__dirname, 'index.html')
 const localURL = pathToFileURL(page).href
-const { providers, shellOptions, quickShells, quickShellOptions } = require('./providers')
-const {connectSession} = require('../log/workspace')
-const {randomUUID} = require('node:crypto')
-const commands = providers()
-const shells = quickShells()
-const workspaces = new Map()
-const running = () => [...workspaces.values()].reduce((count,w) => count + w.terminals.size, 0)
-const { preferences, trayIcon } = require('./background')
+const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
+const { shellOptions } = require('./providers')
+
 let window, tray, background, quitting = false
 let ready = false, recovering = false, recovery = '', shuttingDown = false
 let firstShow = true
 let trayError = ''
 let initial = launchOptions(process.argv, process.cwd())
+
+let store, host, remoteAuth, remoteServer
+let usageWatcher = null, usageNotifyTimer = null
 
 function launchOptions(argv, cwd) {
   const idx = argv.indexOf('open')
@@ -34,18 +40,25 @@ function launchOptions(argv, cwd) {
 function send(event, data) {
   if (window && !window.isDestroyed()) window.webContents.send(event, data)
 }
-const log = new LogClient(() => send('log:changed'))
+
+const log = new LogClient(() => {
+  send('log:changed')
+  remoteServer?.notifyLogChanged()
+})
+
 function trusted(event) {
   return !!window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
     event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
     event.senderFrame.url.split('#')[0] === localURL
 }
+
 function handle(name, callback) {
   ipcMain.handle(name, (event, ...args) => {
     if (!trusted(event)) throw Error('Invalid window')
     return callback(...args)
   })
 }
+
 function confirmFallback(message, detail, accept, secondary = '') {
   const buttons = secondary ? ['Cancel', secondary, accept] : ['Cancel', accept]
   const index = dialog.showMessageBoxSync(window, {
@@ -54,6 +67,7 @@ function confirmFallback(message, detail, accept, secondary = '') {
   if (secondary) return index === 2 ? 'accept' : index === 1 ? 'secondary' : 'cancel'
   return index === 1
 }
+
 const pendingConfirms = new Map()
 ipcMain.on('confirm:result', (event, key, result) => {
   if (!trusted(event)) return
@@ -66,12 +80,14 @@ ipcMain.on('confirm:result', (event, key, result) => {
     entry.resolve(result === true)
   }
 })
+
 function cancelPendingConfirms() {
   for (const [key, entry] of pendingConfirms) {
     pendingConfirms.delete(key)
     entry.resolve(entry.hasSecondary ? 'cancel' : false)
   }
 }
+
 function askConfirm({ title, detail = '', path: location = '', badge = '', accept = 'Confirm', secondary = '', secondaryTone = 'danger', tone = 'cta', icon = 'alert' }) {
   if (!ready || !window || window.isDestroyed() || window.webContents.isDestroyed()) {
     const fallbackDetail = [location, badge, detail].filter(Boolean).join('\n\n')
@@ -84,110 +100,41 @@ function askConfirm({ title, detail = '', path: location = '', badge = '', accep
   })
 }
 
-const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
-function workspaceDirectory(folder) {
-  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw Error('Choose a directory.')
-  const cwd = fs.realpathSync(folder)
-  if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a directory.')
-  return cwd
-}
-const pending = new Map()
-ipcMain.on('workspace:response', (event, key, result, error) => {
-  if (trusted(event)) pending.get(key)?.finish(result, error)
-})
-function relay(workspace, id, term, name, args) {
-  if (!term || workspaces.get(workspace)?.terminals.get(id) !== term) throw Error('Session closed')
-  if (pending.size >= 64) throw Error('Too many simultaneous Kin requests')
-  return new Promise((resolve,reject) => {
-    const key = randomUUID()
-    function finish(result,error) {
-      clearTimeout(timer)
-      pending.delete(key)
-      if (error) reject(Error(error))
-      else resolve(result)
-    }
-    const timer = setTimeout(() => finish(null,'Kin timed out. Check your inbox before retrying.'),50000)
-    pending.set(key, {term,finish})
-    send('workspace:request', {key,workspace,id,name,args})
+function initHostServices() {
+  const userData = app.getPath('userData')
+  store = createStore(path.join(userData, 'kin-store.json'), ({ all }) => {
+    send('store:changed', all)
+    remoteServer?.notifyStoreChanged(all)
   })
-}
-function disconnect(term) {
-  term.connection?.close()
-  for (const request of pending.values()) if (request.term === term) request.finish(null,'Session closed')
-}
-const PTY_HIGH_WATER = 256 * 1024
-const PTY_LOW_WATER = 64 * 1024
-function attachPtyHandlers(workspace, terminals, id, term, cwd) {
-  term.directory = cwd
-  term.unackedBytes = 0
-  term.paused = false
-  terminals.set(id, term)
-  let queue = '', timer
-  function flush() {
-    timer = null
-    if (terminals.get(id) === term && queue) {
-      term.unackedBytes += queue.length
-      if (!term.paused && term.unackedBytes >= PTY_HIGH_WATER) {
-        try { term.pause(); term.paused = true } catch {}
-      }
-      send('pty:data', { workspace, id, data: queue })
-    }
-    queue = ''
-  }
-  term.onData(chunk => {
-    if (terminals.get(id) !== term) return
-    queue += chunk
-    if (queue.length >= PTY_HIGH_WATER && !term.paused) {
-      try { term.pause(); term.paused = true } catch {}
-    }
-    if (!timer) timer = setTimeout(flush, 12)
+  host = createWorkspaceHost({
+    store,
+    onClaudeStart: () => ensureClaudeUsageWatch()
   })
-  term.onExit(({ exitCode }) => {
-    clearTimeout(timer)
-    if (terminals.get(id) !== term) return
-    flush()
-    disconnect(term)
-    terminals.delete(id)
-    send('pty:exit', { workspace, id, exitCode })
+  host.on('pty:data', payload => send('pty:data', payload))
+  host.on('pty:exit', payload => send('pty:exit', payload))
+  host.on('pty:resized', payload => send('pty:resized', payload))
+  host.on('state', payload => send('workspace:state', payload))
+  host.on('toast', message => send('app:toast', message))
+
+  remoteAuth = createRemoteAuth(path.join(userData, 'remote-auth.json'))
+  remoteServer = createRemoteServer({
+    host,
+    store,
+    auth: remoteAuth,
+    log,
+    github,
+    appVersion: app.getVersion(),
+    desktopDir: __dirname,
+    onClientsChanged: () => send('remote:changed')
   })
-}
-function spawnPane({workspace, cwd, terminals, connected}, id, command, resume = false) {
-  const provider = commands.get(command)
-  let term
-  const connection = connected && ['codex','claude','agy'].includes(provider.command) ?
-    connectSession((name,args) => relay(workspace,id,term,name,args)) : null
-  try {
-    const {args,env} = shellOptions(provider, process.env, connection?.key, resume)
-    term = require('node-pty').spawn(shell, args, {
-      cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+
+  if (remoteAuth.settings().enabled) {
+    remoteServer.start(remoteAuth.settings().port).catch(err => {
+      console.error('Remote server failed to start:', err.message)
     })
-    term.connection = connection
-    term.provider = provider.command
-    if (provider.command === 'claude') ensureClaudeUsageWatch()
-    if (provider.command==='codex') {
-      term.home = env.CODEX_HOME || path.join(require('node:os').homedir(),'.codex')
-    }
-  } catch (error) {
-    connection?.close()
-    throw error
-  }
-  attachPtyHandlers(workspace, terminals, id, term, cwd)
-}
-function spawnQuickTerminal({workspace, cwd, terminals}, id, shellDef) {
-  const {exe, args, env} = quickShellOptions(shellDef, process.env)
-  const term = require('node-pty').spawn(exe, args, {
-    cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
-  })
-  attachPtyHandlers(workspace, terminals, id, term, cwd)
-}
-function stopWorkspace({workspace, terminals}) {
-  workspaces.delete(workspace)
-  for (const [id, term] of terminals) {
-    terminals.delete(id)
-    disconnect(term)
-    try { term.kill() } catch {}
   }
 }
+
 function restoreWindow() {
   if (!window || window.isDestroyed()) return
   if (window.isMinimized()) window.restore()
@@ -206,9 +153,9 @@ function enableTray() {
   try {
     icon.setToolTip('Kintsugi Workspace')
     icon.setContextMenu(Menu.buildFromTemplate([
-      {label:'Open Kintsugi Workspace', click:restoreWindow},
-      {type:'separator'},
-      {label:'Quit Kintsugi', click:() => app.quit()}
+      { label: 'Open Kintsugi Workspace', click: restoreWindow },
+      { type: 'separator' },
+      { label: 'Quit Kintsugi', click: () => app.quit() }
     ]))
     icon.on('click', restoreWindow)
     tray = icon
@@ -225,14 +172,14 @@ function disableTray() {
 }
 
 function backgroundSettings() {
-  return {...background.state(), runInTray:!!tray, trayError}
+  return { ...background.state(), runInTray: !!tray, trayError }
 }
 
-let usageWatcher = null, usageNotifyTimer = null
 function claudeUsagePath() {
   return process.env.KIN_CLAUDE_USAGE_FILE ||
     path.join(process.env.KINTSUGI_DATA_DIR || path.join(require('node:os').homedir(), '.kintsugi-log'), 'claude-usage.json')
 }
+
 function ensureClaudeUsageWatch() {
   if (usageWatcher) return
   try {
@@ -246,20 +193,20 @@ function ensureClaudeUsageWatch() {
       usageNotifyTimer = setTimeout(() => {
         usageNotifyTimer = null
         send('usage:changed')
+        remoteServer?.notifyUsageChanged()
       }, 150)
     })
     usageWatcher.on('error', () => stopClaudeUsageWatch())
   } catch {}
 }
+
 function stopClaudeUsageWatch() {
   clearTimeout(usageNotifyTimer)
   usageNotifyTimer = null
   try { usageWatcher?.close() } catch {}
   usageWatcher = null
 }
-function stopAll() {
-  for (const w of workspaces.values()) stopWorkspace(w)
-}
+
 let closePrompting = false, confirmedQuit = false, exiting = false
 function finishQuit() {
   if (exiting) return
@@ -268,23 +215,27 @@ function finishQuit() {
   quitting = true
   cancelPendingConfirms()
   stopClaudeUsageWatch()
-  stopAll()
+  host?.stopAll()
   disableTray()
   if (window && !window.isDestroyed()) window.destroy()
-  Promise.resolve(log.close()).finally(() => app.exit(0))
+  Promise.allSettled([
+    remoteServer ? remoteServer.stop() : Promise.resolve(),
+    Promise.resolve(log.close())
+  ]).finally(() => app.exit(0))
 }
+
 function onClose(event) {
   if (shuttingDown || confirmedQuit) return
+  const count = host ? host.runningCount() : 0
   if (!quitting && tray) {
     event.preventDefault()
-    const count = running()
     if (!count) { window.hide(); return }
     if (closePrompting) return
     closePrompting = true
     askConfirm({
       title: 'Close Kintsugi Workspace?',
       badge: count + ' running session' + (count === 1 ? '' : 's'),
-      detail: 'Keep sessions running in the tray so they can finish in the background, or stop all running terminals and quit Kintsugi.',
+      detail: 'Keep sessions running in the tray so they can finish in the background (and stay reachable remotely), or stop all running terminals and quit Kintsugi.',
       accept: 'Keep running in tray',
       secondary: 'Stop and quit',
       secondaryTone: 'danger',
@@ -297,7 +248,6 @@ function onClose(event) {
     })
     return
   }
-  const count = running()
   if (count) {
     event.preventDefault()
     if (!window.isVisible()) restoreWindow()
@@ -321,6 +271,7 @@ function onClose(event) {
 
 function openWindow() {
   Menu.setApplicationMenu(null)
+  initHostServices()
   background = preferences(app)
   if (background.state().runInTray) {
     try { enableTray() }
@@ -338,11 +289,11 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.on('query-session-end', () => { shuttingDown = true })
-  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); stopAll(); log.close() })
+  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); host?.stopAll(); remoteServer?.stop(); log.close() })
   window.webContents.on('render-process-gone', () => {
     ready = false
     cancelPendingConfirms()
-    stopAll()
+    host?.stopAll()
     if (quitting || shuttingDown) return
     if (recovering) return app.quit()
     recovering = true
@@ -353,7 +304,11 @@ function openWindow() {
   window.on('close', onClose)
   window.on('enter-full-screen', () => send('fullscreen:changed', true))
   window.on('leave-full-screen', () => send('fullscreen:changed', false))
-  window.on('show', () => send('log:changed'))
+  window.on('show', () => {
+    host?.resetDesktopBackpressure()
+    send('log:changed')
+    send('workspace:state', { reason: 'show', workspace: null, workspaces: host.listWorkspaces() })
+  })
   if (!hidden) {
     window.once('ready-to-show', restoreWindow)
     window.webContents.once('did-finish-load', () => {
@@ -370,8 +325,103 @@ handle('initial', () => {
   recovering = false
   const notice = recovery
   recovery = ''
-  return { launch, notice, version:app.getVersion(), commands:[...commands.keys()], shells:[...shells.keys()], background:backgroundSettings() }
+  return {
+    launch,
+    notice,
+    version: app.getVersion(),
+    commands: [...host.commands.keys()],
+    shells: [...host.shells.keys()],
+    background: backgroundSettings(),
+    store: store.all(),
+    workspaces: host.listWorkspaces(),
+    remote: false
+  }
 })
+
+handle('store:set', (key, value) => store.set(key, value))
+handle('store:import', entries => store.importMissing(entries))
+handle('workspace:list', () => host.listWorkspaces())
+handle('workspace:layout', (workspace, patch) => host.updateLayout(workspace, patch))
+handle('pty:snapshot', (workspace, id) => host.getSnapshot(workspace, id))
+handle('inbox:prompt', (workspace, id, msgId) => host.promptInboxMessage(workspace, id, msgId))
+
+async function buildRemoteStatus() {
+  const cfg = remoteAuth.settings()
+  const srv = remoteServer.status()
+  const tailscale = await getTailscaleStatus(cfg.port)
+  return {
+    enabled: cfg.enabled,
+    running: srv.running,
+    port: cfg.port,
+    address: srv.address || `http://127.0.0.1:${cfg.port}`,
+    connectedClients: srv.connectedClients,
+    activeDevices: srv.activeDevices,
+    devices: cfg.devices,
+    tailscale
+  }
+}
+
+handle('remote:status', () => buildRemoteStatus())
+handle('remote:toggle', async enabled => {
+  if (typeof enabled !== 'boolean') throw Error('Invalid remote setting.')
+  remoteAuth.setEnabled(enabled)
+  if (enabled) await remoteServer.start(remoteAuth.settings().port)
+  else await remoteServer.stop()
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:port', async port => {
+  remoteAuth.setPort(port)
+  if (remoteAuth.settings().enabled) {
+    await remoteServer.start(remoteAuth.settings().port)
+  }
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:pair', async () => {
+  if (!remoteAuth.settings().enabled || !remoteServer.status().running) {
+    remoteAuth.setEnabled(true)
+    await remoteServer.start(remoteAuth.settings().port)
+  }
+  const pairing = remoteAuth.createPairing()
+  const cfg = remoteAuth.settings()
+  const ts = await getTailscaleStatus(cfg.port)
+  const baseUrl = ts.serveUrl || ts.httpsUrl || `http://127.0.0.1:${cfg.port}`
+  const pairUrl = `${baseUrl.replace(/\/+$/, '')}/?pair=${encodeURIComponent(pairing.token)}`
+  const qrSvg = await QRCode.toString(pairUrl, {
+    type: 'svg',
+    margin: 1,
+    width: 220,
+    color: { dark: '#f4efe6', light: '#141311' }
+  })
+  send('remote:changed')
+  return { ...pairing, pairUrl, baseUrl, qrSvg, hasTailscaleUrl: !!(ts.serveUrl || ts.httpsUrl) }
+})
+handle('remote:revoke', async deviceId => {
+  remoteAuth.revokeDevice(deviceId)
+  remoteServer.revokeDeviceConnections(deviceId)
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:revokeAll', async () => {
+  remoteAuth.revokeAll()
+  remoteServer.revokeDeviceConnections(null)
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:tailscaleServe', async () => {
+  const cfg = remoteAuth.settings()
+  await configureTailscaleServe(cfg.port)
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+handle('remote:tailscaleOff', async () => {
+  const cfg = remoteAuth.settings()
+  await disableTailscaleServe(cfg.port)
+  send('remote:changed')
+  return buildRemoteStatus()
+})
+
 handle('background:change', (key, value) => {
   if (typeof value !== 'boolean') throw Error('Invalid background preference.')
   if (key === 'startWithWindows') background.setStartup(value)
@@ -395,10 +445,10 @@ handle('project:github', async folder => {
   if (!slug) throw Error('No GitHub origin found for this project.')
   await require('electron').shell.openExternal('https://github.com/' + slug)
 })
-handle('issues:list', (repo, state, page) => github.publicIssues(repo,state,page,github.requestIssues))
+handle('issues:list', (repo, state, pageNum) => github.publicIssues(repo, state, pageNum, github.requestIssues))
 handle('issues:web', async (repo, number) => {
-  const url = github.issueURL(repo,number)
-  if (await askConfirm({ title:'Open GitHub in your browser?', path:url, accept:'Open GitHub', tone:'cta', icon:'arrow' })) {
+  const url = github.issueURL(repo, number)
+  if (await askConfirm({ title: 'Open GitHub in your browser?', path: url, accept: 'Open GitHub', tone: 'cta', icon: 'arrow' })) {
     return require('electron').shell.openExternal(url)
   }
 })
@@ -423,121 +473,50 @@ handle('link:open', async rawUrl => {
   }
 })
 handle('log:change', (op, data) => log.change(op, data))
+
 ipcMain.on('pty:directory', (event, workspace, id, directory) => {
-  if (!trusted(event) || !local(directory)) return
-  const term = workspaces.get(workspace)?.terminals.get(id)
-  if (term) term.directory = path.normalize(directory)
+  if (trusted(event)) host.setDirectory(workspace, id, directory)
 })
 ipcMain.on('pty:ack', (event, workspace, id, bytes) => {
-  if (!trusted(event) || !Number.isInteger(bytes) || bytes <= 0) return
-  const term = workspaces.get(workspace)?.terminals.get(id)
-  if (!term) return
-  term.unackedBytes = Math.max(0, (term.unackedBytes || 0) - bytes)
-  if (term.paused && term.unackedBytes <= PTY_LOW_WATER) {
-    try { term.resume(); term.paused = false } catch {}
-  }
+  if (trusted(event)) host.ackOutput(workspace, id, bytes, 'desktop')
 })
-let agyLimitCache = { at: 0, value: null, inflight: null }
-function readAgyLimit() {
-  const now = Date.now()
-  if (now - agyLimitCache.at < 60000) return Promise.resolve(agyLimitCache.value)
-  if (!agyLimitCache.inflight) {
-    agyLimitCache.inflight = require('./usage').agyUsage().catch(() => null).then(value => {
-      agyLimitCache = { at: Date.now(), value, inflight: null }
-      return value
-    })
-  }
-  return agyLimitCache.inflight
-}
-handle('usage', async workspace => {
-  const w = workspaces.get(workspace)
-  if (!w) return []
-  const accounts = new Map()
-  let claudePromise = null
-  return Promise.all([...w.terminals].map(async ([id,term]) => {
-    if (term.provider === 'agy') {
-      return {id, limit: await readAgyLimit()}
-    }
-    if (term.provider === 'claude') {
-      claudePromise ??= require('./usage').claudeUsage().catch(() => null)
-      return {id, limit: await claudePromise}
-    }
-    const home = term.home
-    if (!home) return {id}
-    if (!accounts.has(home)) accounts.set(home,require('./usage').usage(home).catch(()=>null))
-    return {id,limit:await accounts.get(home)}
-  }))
+ipcMain.on('pty:claimResize', (event, workspace, id, cols, rows) => {
+  if (trusted(event)) host.claimResize(workspace, id, 'desktop', cols, rows)
 })
-handle('branches', async workspace => {
-  const w = workspaces.get(workspace)
-  if (!w) return []
-  const lookups = new Map()
-  return Promise.all([...w.terminals].map(async ([id,term]) => {
-    const dir = term.directory
-    if (!lookups.has(dir)) lookups.set(dir, branch(dir))
-    return {id,dir,branch:await lookups.get(dir)}
-  }))
-})
-handle('resolveFolder', workspaceDirectory)
+
+handle('usage', workspace => host.getUsage(workspace))
+handle('branches', workspace => host.getBranches(workspace))
+handle('resolveFolder', folder => host.workspaceDirectory(folder))
 handle('folder', async () => {
   const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
   return result.filePaths[0]
 })
-handle('paste', () => clipboard.readText() || (clipboard.availableFormats().some(f=>f.startsWith('image/')||f.startsWith('video/')) ? null : ''))
+handle('paste', () => clipboard.readText() || (clipboard.availableFormats().some(f => f.startsWith('image/') || f.startsWith('video/')) ? null : ''))
 handle('copy', text => {
   if (typeof text === 'string') clipboard.writeText(text)
 })
 handle('fullscreen', value => window.setFullScreen(value === true))
 handle('powershell', async folder => {
-  const cwd = workspaceDirectory(folder)
-  const {env} = shellOptions(commands.get('PowerShell'))
-  // Launch a separate console, independent of Kin’s managed PTYs. The path stays out of the script.
+  const cwd = host.workspaceDirectory(folder)
+  const { env } = shellOptions(host.commands.get('PowerShell'))
   const exec = require('node:util').promisify(require('node:child_process').execFile)
   await exec(shell, ['-NoProfile', '-NonInteractive', '-Command',
     "Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory (Get-Location).Path -WindowStyle Normal -ErrorAction Stop"],
-    {cwd, env, windowsHide:true})
+    { cwd, env, windowsHide: true })
 })
-handle('start', (workspace, folder, team, connected = false, resume = false) => {
-  if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
-  if (!Array.isArray(team) || team.length < 1 || team.length > 4 ||
-      !team.every(c => commands.has(c))) throw Error('Invalid launch configuration')
-  const cwd = workspaceDirectory(folder)
-  const existing = [...workspaces.values()].find(w => w.kind !== 'terminal' && w.cwd.toLowerCase() === cwd.toLowerCase())
-  if (existing) return {existing:existing.workspace}
-  const w = {workspace, cwd, kind:'workspace', connected:connected === true, paneCount:team.length, terminals:new Map()}
-  const seen = new Set()
-  try {
-    team.forEach((command, id) => {
-      const mode = resume === true ? (seen.has(command) ? 'picker' : 'last') : false
-      seen.add(command)
-      spawnPane(w, id, command, mode)
-    })
-  } catch (error) {
-    stopWorkspace(w)
-    throw error
-  }
-  workspaces.set(workspace, w)
-  return {cwd}
+
+handle('start', (workspace, folder, team, connected = false, resume = false, layout = null) => {
+  return host.startWorkspace({ workspace, folder, team, connected, resume, layout, controllerId: 'desktop' })
 })
+
 handle('terminal:start', (workspace, shellName = 'PowerShell', folder = '') => {
-  if (!Number.isSafeInteger(workspace) || workspace < 1 || workspaces.has(workspace)) throw Error('Invalid workspace')
-  const shellDef = shells.get(shellName)
-  if (!shellDef) throw Error('Invalid terminal shell')
-  const cwd = workspaceDirectory(folder || require('node:os').homedir())
-  const w = {workspace, cwd, kind:'terminal', shellName, connected:false, paneCount:1, terminals:new Map()}
-  try {
-    spawnQuickTerminal(w, 0, shellDef)
-  } catch (error) {
-    stopWorkspace(w)
-    throw error
-  }
-  workspaces.set(workspace, w)
-  return {cwd, shell:shellName}
+  return host.startQuickTerminal({ workspace, shellName, folder, controllerId: 'desktop' })
 })
-handle('session:new', async (workspace, id, command, mode = 'park', resume = false) => {
-  const w = workspaces.get(workspace)
+
+handle('session:new', async (workspace, id, command, mode = 'park', resume = false, split = 'columns', slot = null) => {
+  const w = host.getWorkspace(workspace)
   if (!w || w.kind === 'terminal' || !Number.isSafeInteger(id) || id < 0 || w.terminals.has(id) ||
-      !commands.has(command)) throw Error('Invalid session')
+      !host.commands.has(command)) throw Error('Invalid session')
   if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
   const addingPane = mode === 'pane'
   if (!await askConfirm({
@@ -549,14 +528,12 @@ handle('session:new', async (workspace, id, command, mode = 'park', resume = fal
       : 'The previous session stays open while parked. These processes share the checkout and your Windows permissions.',
     accept: addingPane ? 'Add pane' : 'Start session', tone: 'cta', icon: 'terminal'
   })) return false
-  if (workspaces.get(workspace) !== w || w.terminals.has(id)) throw Error('Invalid session')
-  if (w.terminals.size >= 9) throw Error('Stop a parked session first. Up to nine shells can run per workspace.')
-  const resumeMode = resume === true ? 'last' : resume === 'picker' ? 'picker' : false
-  spawnPane(w, id, command, resumeMode)
+  host.addSession(workspace, id, command, { mode, resume, split, slot, controllerId: 'desktop' })
   return true
 })
-handle('session:stop', async (workspace, id) => {
-  const w = workspaces.get(workspace)
+
+handle('session:stop', async (workspace, id, closeSlot = false) => {
+  const w = host.getWorkspace(workspace)
   if (!w) throw Error('Unknown workspace')
   const term = w.terminals.get(id)
   if (!term) return true
@@ -565,16 +542,13 @@ handle('session:stop', async (workspace, id) => {
     detail: 'This will stop its shell and any running process.',
     accept: 'Stop session', tone: 'danger', icon: 'alert'
   })) return false
-  if (workspaces.get(workspace) !== w) return true
-  const live = w.terminals.get(id)
-  if (!live) return true
-  try { live.kill() } catch {}
-  disconnect(live)
-  w.terminals.delete(id)
+  if (host.getWorkspace(workspace) !== w) return true
+  host.stopSession(workspace, id, { closeSlot: closeSlot === true })
   return true
 })
+
 handle('stop', async workspace => {
-  const w = workspaces.get(workspace)
+  const w = host.getWorkspace(workspace)
   if (!w) throw Error('Unknown workspace')
   const count = w.terminals.size
   if (count) {
@@ -592,18 +566,17 @@ handle('stop', async workspace => {
     })
     if (!ok) return false
   }
-  stopWorkspace(w)
+  host.stopWorkspace(workspace)
   return true
 })
+
 ipcMain.on('pty:input', (event, workspace, id, data) => {
-  if (trusted(event) && typeof data === 'string') workspaces.get(workspace)?.terminals.get(id)?.write(data)
+  if (trusted(event) && typeof data === 'string') host.writeInput(workspace, id, data, 'desktop')
 })
 ipcMain.on('pty:resize', (event, workspace, id, cols, rows) => {
-  if (trusted(event) && Number.isInteger(cols) && Number.isInteger(rows) &&
-      cols >= 2 && rows >= 1 && cols <= 1000 && rows <= 500) {
-    try { workspaces.get(workspace)?.terminals.get(id)?.resize(cols, rows) } catch {}
-  }
+  if (trusted(event)) host.resize(workspace, id, cols, rows, 'desktop', false)
 })
+
 if (!app.requestSingleInstanceLock()) app.exit(0)
 else {
   app.on('second-instance', (_event, argv, cwd) => {

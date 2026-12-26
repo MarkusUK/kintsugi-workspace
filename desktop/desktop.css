@@ -444,3 +444,34 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .diagram.trio i:first-child{grid-column:1/-1}
 .paneChoice{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center}
 .paneChoice select{margin:0;padding:9px}
+
+/* Remote Access settings panel & QR pairing modal */
+.remotePanel{grid-column:1 / -1}
+.remoteHead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.remoteHead h2{margin-bottom:6px!important}
+.remoteHead p{margin:0!important}
+.remoteHeadBadges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.remoteStatusPill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);background:#201e1b;color:var(--muted)}
+.remoteStatusPill.ok{border-color:#3a6649;background:#19291f;color:#9ae4b1}
+.remoteStatusPill.warn{border-color:#74453a;background:#311e1b;color:#f1a68d}
+.remoteStatusPill.info{border-color:#6a5738;background:#262016;color:var(--accent)}
+.remoteControlsRow{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:#151412;margin-bottom:16px}
+.remoteToggleLabel{display:inline-flex;align-items:center;gap:10px;margin:0;font-weight:600;cursor:pointer}
+.remotePortForm{display:inline-flex!important;align-items:center;gap:8px;margin:0!important}
+.remotePortForm label{display:inline-flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:13px}
+.remotePortForm input[type=number]{width:92px;padding:6px 9px}
+.remoteTailscaleBox{padding:14px 16px;border-radius:10px;border:1px solid #483d2c;background:#181613;margin-bottom:14px}
+.remoteTailscaleBox .scope{margin:0 0 10px}
+.remoteCmdRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding-top:8px;border-top:1px solid var(--line)}
+.remoteCmdRow code{background:#10100f;padding:4px 8px;border-radius:6px;border:1px solid var(--line)}
+.remoteGuide{margin:12px 0 18px;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:#151412}
+.remoteGuideSteps{margin:12px 0 4px;padding-left:20px;line-height:1.7;color:var(--text)}
+.remoteGuideSteps li{margin-bottom:6px}
+.remoteGuideSteps ul{margin:4px 0 0;padding-left:20px;color:var(--muted)}
+.remoteDevicesSection h3{margin:0;font-size:16px}
+.remoteDeviceList{display:grid;gap:8px;margin-top:8px}
+.remoteDeviceRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:9px;border:1px solid var(--line);background:#151412}
+.pairModalWrap{display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px 0}
+.pairQrBox{padding:14px;border-radius:14px;background:#141311;border:1px solid #594930}
+.pairQrBox svg{display:block;width:220px;height:220px}
+.pairCodeDisplay{font:700 28px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;color:var(--accent);padding:10px 20px;border-radius:10px;background:#121211;border:1px solid #594930}

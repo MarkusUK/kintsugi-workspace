@@ -128,10 +128,11 @@ GitHub owns shared issues and linked Project fields. Kintsugi owns local session
 
 ## Development references
 
-1. [Prototype walkthrough and limitations](design/README.md)
-2. [Product specification](docs/product.md)
-3. [Architecture and integration boundaries](docs/architecture.md)
-4. [Milestones and acceptance checks](docs/roadmap.md)
-5. [Handover and decision record](HANDOVER.md)
+1. [Remote access guide (Phone PWA & Laptop over Tailscale)](docs/remote-access.md)
+2. [Prototype walkthrough and limitations](design/README.md)
+3. [Product specification](docs/product.md)
+4. [Architecture and integration boundaries](docs/architecture.md)
+5. [Milestones and acceptance checks](docs/roadmap.md)
+6. [Handover and decision record](HANDOVER.md)
 
 The controlled latency benchmark is still pending. The mock does not measure a real terminal or validate live integrations.

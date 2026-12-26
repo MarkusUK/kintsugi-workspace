@@ -376,7 +376,7 @@ function settings(){
     <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
     <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
     <div class="row">${btn('refresh','Check connection','link')}${btn('quit','Quit Kintsugi','danger')}</div>
-    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section></div>`
+    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section>${window.renderRemoteSettingsSection ? window.renderRemoteSettingsSection() : (window.__KIN_REMOTE__ ? '<section class="panel remotePanel"><h2>Remote Connection</h2><p class="muted">Connected to your PC over Kintsugi Remote. Manage pairing, ports, and Tailscale settings directly on your PC desktop.</p><div class="row"><button type="button" class="danger" data-action="remoteLogout">Sign out of this device</button></div></section>' : '')}</div>`
 }
 function render(){
   if(page==='workspace')return sidebar()
@@ -424,6 +424,7 @@ async function action(value,button){
   const [type,arg]=value.split(':')
   const e=data.entries[Number(arg)]
   if(type==='quit')return kin.quit()
+  if(type==='remoteLogout')return window.kinRemote?.logout()
   if(type==='toggleSidebar')return toggleSidebar()
   if(type==='page')return navigate(arg)
   if(type==='all')return journal()

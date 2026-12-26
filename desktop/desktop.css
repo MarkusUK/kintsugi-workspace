@@ -475,3 +475,46 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .pairQrBox{padding:14px;border-radius:14px;background:#141311;border:1px solid #594930}
 .pairQrBox svg{display:block;width:220px;height:220px}
 .pairCodeDisplay{font:700 28px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;color:var(--accent);padding:10px 20px;border-radius:10px;background:#121211;border:1px solid #594930}
+
+/* Voice to terminal dock & active mic state */
+[data-action="voice"].voiceListening,.voiceMicBtn.voiceListening{
+  background:#5a221b!important;border-color:#e06d58!important;color:#fff2ef!important;
+  animation:voicePulseRing 1.3s ease-in-out infinite
+}
+@keyframes voicePulseRing{
+  0%,100%{box-shadow:0 0 0 0 #e06d5870}
+  50%{box-shadow:0 0 0 6px transparent}
+}
+#voiceDock{
+  position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:45;
+  width:min(660px,calc(100vw - 32px));padding:14px 16px;border-radius:14px;
+  border:1px solid #6b5736;background:linear-gradient(180deg,#23201a,#171613);
+  box-shadow:0 22px 60px #000c,inset 0 1px #e7bf7828;backdrop-filter:blur(10px);
+  display:flex;flex-direction:column;gap:10px
+}
+.voiceHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.voiceTitle{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--text)}
+.voicePulse{width:8px;height:8px;border-radius:50%;background:#6b655c;flex:none}
+#voiceDock:has(.voiceListening) .voicePulse{background:#ef6b56;animation:voicePulseRing 1.3s ease-in-out infinite}
+.voiceTarget{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--chip);border:1px solid #594930;color:var(--accent)}
+.voiceStatus{margin-left:auto;font-size:12px;color:var(--muted)}
+.voiceStatus[data-tone="live"]{color:#f3a68c;font-weight:600}
+.voiceStatus[data-tone="ok"]{color:var(--green)}
+.voiceStatus[data-tone="warn"]{color:#f1a68d}
+.voiceStatus[data-tone="info"]{color:var(--accent)}
+.voiceClose{width:28px;height:28px;min-height:0;padding:5px;color:var(--muted)}
+#voiceInput{
+  width:100%;min-height:54px;max-height:160px;margin:0;padding:10px 12px;
+  border-radius:9px;border:1px solid #51442f;background:#10100f;color:var(--text);
+  font:14px/1.45 system-ui,-apple-system,sans-serif;resize:none;overflow-y:auto
+}
+#voiceInput:focus{outline:none;border-color:var(--accent)}
+.voiceFooter{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.voiceMicBtn{gap:7px;padding:7px 12px;min-height:36px;border:1px solid var(--line);background:#201e1b}
+.voiceMicBtn .ico{width:16px;height:16px}
+.voiceAutoLabel{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;color:var(--muted);cursor:pointer}
+.voiceActions{margin-left:auto;gap:8px}
+.voiceActions button{min-height:36px;padding:7px 13px}
+@media(prefers-reduced-motion:reduce){
+  [data-action="voice"].voiceListening,.voiceMicBtn.voiceListening,.composerVoiceBtn.voiceListening,#voiceDock:has(.voiceListening) .voicePulse{animation:none}
+}

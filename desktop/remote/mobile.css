@@ -299,6 +299,7 @@
   .remoteClient .bar [data-action="fullscreen"],
   .remoteClient .bar [data-action="immersive"],
   .remoteClient .bar [data-action="history"],
+  .remoteClient .bar [data-action="voice"],
   .remoteClient .bar .paneQuickSwitch,
   .remoteClient .bar .home {
     display: none !important;
@@ -490,6 +491,28 @@
     color: var(--accent);
     border-color: var(--accent);
     background: #2f281c;
+  }
+  .composerVoiceBtn {
+    flex: none;
+    width: 38px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 9px;
+    border: 1px solid #4a3f2e;
+    background: #23201a;
+    color: var(--accent);
+    justify-content: center;
+  }
+  .composerVoiceBtn .ico {
+    width: 18px;
+    height: 18px;
+  }
+  .composerVoiceBtn.voiceListening {
+    background: #5a221b;
+    border-color: #e06d58;
+    color: #fff2ef;
+    animation: voicePulseRing 1.3s ease-in-out infinite;
   }
   #mobilePromptInput {
     flex: 1 1 auto;

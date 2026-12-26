@@ -121,7 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -404,7 +404,7 @@ function installTerminal(workspace,i,box){
         e.preventDefault()
         return false
       }
-      return !(e.altKey&&e.shiftKey&&e.code==='KeyI')
+      return !(e.altKey&&e.shiftKey&&(e.code==='KeyI'||e.code==='KeyV'))
     })
     async function pasteText(text){
       if(!text)return
@@ -949,6 +949,7 @@ function setFullscreen(value){
 }
 function leaveWorkspace(){
   if(work.hidden)return
+  window.kinVoice?.onLeaveWorkspace?.()
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
@@ -1022,6 +1023,7 @@ function focusPane(i){
   }
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===team.active))
   if(!(window.__KIN_REMOTE__&&window.innerWidth<900))team.terms[id]?.focus()
+  window.kinVoice?.onFocusChange?.()
 }
 function applyZoom(zoom,focusTarget){
   team.zoom=zoom
@@ -1103,6 +1105,7 @@ async function terminalAction(type,arg,button){
     case 'zoomTo':return zoomTo(Number(arg))
     case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
     case 'fullscreen':return setFullscreen(!isFullscreen())
+    case 'voice':return window.kinVoice?.toggle?.()
     case 'immersive':work.classList.toggle('immersive');focusPane(team.active);break
     case 'history':return journal(teamProject()?keyOf(teamProject()):'')
     case 'home':return navigate('dashboard')
@@ -1214,6 +1217,7 @@ work.addEventListener('focusin',e=>{
 document.addEventListener('keydown',e=>{
   if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor)return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
+  if(e.altKey&&e.shiftKey&&e.code==='KeyV'){e.preventDefault();terminalAction('voice')}
   const {zoom}=team
   if(e.key==='Escape'&&(zoom!==-1||work.classList.contains('immersive'))){
     e.preventDefault()

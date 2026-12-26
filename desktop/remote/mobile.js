@@ -86,7 +86,8 @@
         </div>
         <div class="composerRow">
           <button type="button" class="composerToggleKeys${showQuickKeys ? ' active' : ''}" id="toggleQuickKeys" title="Toggle terminal keys" aria-label="Toggle terminal keys">⌘</button>
-          <textarea id="mobilePromptInput" rows="1" placeholder="Type or dictate prompt to agent…" enterkeyhint="send"></textarea>
+          <button type="button" class="composerVoiceBtn" id="mobileVoiceBtn" title="Voice input" aria-label="Voice input" aria-pressed="false">${icon('mic')}</button>
+          <textarea id="mobilePromptInput" rows="1" placeholder="Type or tap mic to dictate…" enterkeyhint="send"></textarea>
           <button type="button" class="cta composerSendBtn" id="mobilePromptSend">Send</button>
         </div>`
       ws.append(dock)
@@ -116,7 +117,13 @@
           }
           return
         }
+        if (event.target.closest('#mobileVoiceBtn')) {
+          const inputEl = dock.querySelector('#mobilePromptInput')
+          window.kinVoice?.toggleForTextarea?.(inputEl)
+          return
+        }
         if (event.target.closest('#mobilePromptSend')) {
+          if (window.kinVoice?.listening) window.kinVoice.stop()
           sendMobilePrompt()
         }
       })

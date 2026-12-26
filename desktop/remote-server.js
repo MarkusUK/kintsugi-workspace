@@ -121,6 +121,7 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
     ['/desktop/issues.js', path.join(desktopDir, 'issues.js')],
     ['/desktop/memory.js', path.join(desktopDir, 'memory.js')],
     ['/desktop/messages.js', path.join(desktopDir, 'messages.js')],
+    ['/desktop/voice.js', path.join(desktopDir, 'voice.js')],
     ['/desktop/terminal.js', path.join(desktopDir, 'terminal.js')]
   ])
 

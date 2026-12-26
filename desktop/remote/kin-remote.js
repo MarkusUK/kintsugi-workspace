@@ -199,6 +199,7 @@ if ('serviceWorker' in navigator) {
       filterInput.oninput = renderFolders
       box.querySelector('#fbPathForm').onsubmit = event => {
         event.preventDefault()
+        event.stopPropagation()
         loadDir(pathInput.value.trim())
       }
       selectCurBtn.onclick = async () => {

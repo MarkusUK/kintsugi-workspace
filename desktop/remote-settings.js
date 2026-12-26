@@ -7,6 +7,22 @@
   let loading = false
   let loadingWhisper = false
   let pairTimer = null
+  let whisperPollTimer = null
+
+  function syncWhisperPolling() {
+    clearInterval(whisperPollTimer)
+    whisperPollTimer = null
+    if (page === 'settings' && whisperState && (whisperState.installing || whisperState.loading)) {
+      whisperPollTimer = setInterval(() => {
+        if (page !== 'settings' || !document.getElementById('whisperAccessPanel')) {
+          clearInterval(whisperPollTimer)
+          whisperPollTimer = null
+          return
+        }
+        refreshWhisperState()
+      }, 2500)
+    }
+  }
 
   async function refreshWhisperState() {
     if (loadingWhisper || !kin.voiceStatus) return
@@ -14,6 +30,7 @@
     try {
       whisperState = await kin.voiceStatus()
       paintWhisperPanel()
+      syncWhisperPolling()
     } catch (err) {
       const box = document.getElementById('whisperAccessPanel')
       if (box) box.innerHTML = `<h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">${h(err.message || err)}</p>`

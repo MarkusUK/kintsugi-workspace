@@ -204,16 +204,19 @@
     }
     const chosenMime = mediaRecorder.mimeType || mimeType || 'audio/webm'
 
-    mediaRecorder.ondataavailable = event => {
+    const rec = mediaRecorder
+    rec.ondataavailable = event => {
       if (event.data && event.data.size > 0) audioChunks.push(event.data)
     }
 
-    mediaRecorder.onstop = async () => {
-      const shouldSendAfter = mediaRecorder?._submitAfter === true
-      const canceled = mediaRecorder?._canceled === true
+    rec.onstop = async () => {
+      const shouldSendAfter = rec._submitAfter === true
+      const forceSubmit = rec._forceSubmit === true
+      const submitEnter = rec._submitEnter !== false
+      const canceled = rec._canceled === true
       cleanupMediaStream()
       listening = false
-      mediaRecorder = null
+      if (mediaRecorder === rec) mediaRecorder = null
       if (canceled || !audioChunks.length) {
         updateUiState()
         return
@@ -256,12 +259,13 @@
           targetTextarea.scrollTop = targetTextarea.scrollHeight
           const ms = result.durationMs ? ` (${(result.durationMs / 1000).toFixed(1)}s${result.device ? ' · ' + result.device : ''})` : ''
           setStatus('Transcribed' + ms, 'ok')
-          if ((shouldSendAfter || autoSend) && targetTextarea.value.trim()) {
-            if (sendTextToActivePane(targetTextarea.value.trim(), true)) {
+          if ((forceSubmit || shouldSendAfter || autoSend) && targetTextarea.value.trim()) {
+            if (sendTextToActivePane(targetTextarea.value.trim(), submitEnter)) {
               targetTextarea.value = ''
               baseText = ''
               targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
-              setStatus('Sent to terminal' + ms, 'ok')
+              setStatus((submitEnter ? 'Sent to terminal' : 'Inserted into terminal') + ms, 'ok')
+              if (forceSubmit && !submitEnter) closeDock()
             }
           }
         }
@@ -289,7 +293,7 @@
     return true
   }
 
-  function stopWhisperRecording(shouldAutoSend = false, cancel = false) {
+  function stopWhisperRecording(shouldAutoSend = false, cancel = false, forceSubmit = false, submitEnter = true) {
     if (!mediaRecorder) {
       cleanupMediaStream()
       listening = false
@@ -297,6 +301,8 @@
       return
     }
     mediaRecorder._submitAfter = shouldAutoSend && autoSend
+    mediaRecorder._forceSubmit = forceSubmit
+    mediaRecorder._submitEnter = submitEnter
     mediaRecorder._canceled = cancel
     try {
       if (mediaRecorder.state !== 'inactive') mediaRecorder.stop()
@@ -553,7 +559,12 @@
     const input = dock?.querySelector('#voiceInput')
     if (!input) return
     targetTextarea = input
-    if (listening) stopListening(false, activeMode === 'whisper')
+    if (listening && activeMode === 'whisper' && mediaRecorder) {
+      // Stop recording, transcribe on 4090, and immediately send (or type) the resulting text!
+      stopWhisperRecording(false, false, true, submit)
+      return
+    }
+    if (listening) stopListening(false, false)
     const text = input.value
     if (!text.trim() && !submit) return
     if (sendTextToActivePane(text, submit)) {
@@ -625,6 +636,14 @@
     toggleForTextarea,
     clear: clearInputState,
     stop: () => stopListening(false),
+    stopAndSend: () => {
+      if (listening && activeMode === 'whisper' && mediaRecorder) {
+        stopWhisperRecording(false, false, true, true)
+        return true
+      }
+      if (listening) stopListening(false)
+      return false
+    },
     refreshStatus: refreshWhisperStatus,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {

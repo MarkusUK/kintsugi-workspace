@@ -225,7 +225,7 @@
           return
         }
         if (event.target.closest('#mobilePromptSend')) {
-          if (window.kinVoice?.listening) window.kinVoice.stop()
+          if (window.kinVoice?.listening && window.kinVoice.stopAndSend?.()) return
           sendMobilePrompt()
         }
       })

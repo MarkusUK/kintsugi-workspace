@@ -196,11 +196,11 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
         }
       })
 
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 120; i++) {
         if (child !== proc) {
           throw Error(lastError || stderrTail.trim() || 'Whisper server exited during startup.')
         }
-        await delay(150)
+        await delay(250)
         try {
           const h = await health(config.port)
           onChange()
@@ -241,12 +241,21 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     installLog = 'Creating isolated Python environment…\n'
     lastError = ''
     onChange()
+    let lastLogEmit = 0
+    const appendInstallLog = s => {
+      installLog = (installLog + s).slice(-3500)
+      const now = Date.now()
+      if (now - lastLogEmit > 500) {
+        lastLogEmit = now
+        onChange()
+      }
+    }
     try {
       fs.mkdirSync(path.dirname(venvDir), { recursive: true })
       const vpy = venvPythonPath(venvDir)
       if (!fs.existsSync(vpy)) {
         await runProcess(sysPy.exe, [...sysPy.prefixArgs, '-m', 'venv', venvDir], {
-          onOutput: s => { installLog = (installLog + s).slice(-3000) }
+          onOutput: appendInstallLog
         })
       }
       installLog += '\nInstalling faster-whisper + CUDA 12 GPU libraries…\n'
@@ -255,7 +264,7 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
         ? ['faster-whisper', 'nvidia-cublas-cu12', 'nvidia-cudnn-cu12']
         : ['faster-whisper']
       await runProcess(vpy, ['-m', 'pip', 'install', '--upgrade', ...pkgs], {
-        onOutput: s => { installLog = (installLog + s).slice(-3000) }
+        onOutput: appendInstallLog
       })
       const ok = await checkFasterWhisper(vpy)
       if (!ok) throw Error('Installation finished, but faster-whisper could not be imported.')
@@ -350,7 +359,7 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
       method: 'POST',
       headers: { 'Content-Type': mimeType || 'audio/webm' },
       body: audioBuffer,
-      signal: AbortSignal.timeout(90000)
+      signal: AbortSignal.timeout(300000)
     })
     const body = await res.json().catch(() => null)
     if (!res.ok || !body?.ok) {

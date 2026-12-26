@@ -231,9 +231,12 @@
   }
 
   function injectRemoteFooter() {
-    const foot = document.querySelector('.sidebarFoot')
-    if (!foot || foot.querySelector('.remoteLogoutBtn')) return
+    const foot = document.querySelector('aside .sidebarFoot')
+    const aside = foot?.parentElement
+    if (!foot || !aside || aside.querySelector('.remoteFooterStrip')) return
     const state = window.kinRemote?.state || 'connected'
+    const strip = document.createElement('div')
+    strip.className = 'remoteFooterStrip'
     const pill = document.createElement('span')
     pill.className = 'remoteBadge ' + state
     pill.id = 'remoteConnBadge'
@@ -242,9 +245,9 @@
     logoutBtn.type = 'button'
     logoutBtn.className = 'link remoteLogoutBtn'
     logoutBtn.textContent = 'Sign out'
-    logoutBtn.style.cssText = 'width:auto;min-height:0;padding:2px 4px;font-size:11px;'
     logoutBtn.onclick = () => window.kinRemote?.logout()
-    foot.append(pill, logoutBtn)
+    strip.append(pill, logoutBtn)
+    foot.before(strip)
   }
 
   // Handle virtual keyboard height changes cleanly on iOS Safari & Android Chrome

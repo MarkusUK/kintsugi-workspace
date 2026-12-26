@@ -76,6 +76,28 @@
   margin-bottom: 0;
 }
 
+/* Remote connection footer strip (sits cleanly above Log connected + version) */
+.remoteFooterStrip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px -14px -6px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line);
+  background: #141311;
+}
+.remoteFooterStrip .remoteLogoutBtn {
+  width: auto;
+  min-height: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.collapsed .remoteFooterStrip {
+  display: none;
+}
+
 /* Remote connection indicator pill */
 .remoteBadge {
   display: inline-flex;

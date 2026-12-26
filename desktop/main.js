@@ -289,7 +289,7 @@ function openWindow() {
   }
   const hidden = !!tray && process.argv.includes('kin-login') && !initial
   window = new BrowserWindow({
-    title: 'Kintsugi', show: false, width: 1460, height: 950, minWidth: 860, minHeight: 600,
+    title: 'Kintsugi', icon: trayIcon(nativeImage, 64), show: false, width: 1460, height: 950, minWidth: 860, minHeight: 600,
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#1b1916', symbolColor: '#f4efe6', height: 38 },
     backgroundColor: '#121211', autoHideMenuBar: true,
@@ -611,6 +611,7 @@ ipcMain.on('pty:resize', (event, workspace, id, cols, rows) => {
   if (trusted(event)) host.resize(workspace, id, cols, rows, 'desktop', false)
 })
 
+if (process.platform === 'win32') app.setAppUserModelId('com.kintsugi.workspace')
 if (!app.requestSingleInstanceLock()) app.exit(0)
 else {
   app.on('second-instance', (_event, argv, cwd) => {

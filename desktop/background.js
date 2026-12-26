@@ -57,18 +57,22 @@ function preferences(app, executable = process.execPath) {
   return {state, saveTray, setStartup}
 }
 
-// A 32px gold disk with the same branching seam as the Kin sidebar.
-function trayIcon(nativeImage) {
-  const size = 32
+// A gold disk with the same branching seam as the Kin sidebar.
+function trayIcon(nativeImage, size = 32) {
   const rgba = Buffer.alloc(size * size * 4)
+  const scale = size / 32
+  const half = (size - 1) / 2
+  const radius = size / 2 - 0.5
+  const seamWidth = Math.max(1, scale)
   const seams = [[8,3,12,12],[12,12,22,10],[22,10,21,2],[22,10,31,13],
     [12,12,16,17],[16,17,9,23],[9,23,1,26],[16,17,22,31]]
+    .map(([a,b,c,d]) => [a * scale, b * scale, c * scale, d * scale])
   for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
-    if (Math.hypot(x-15.5,y-15.5)>15.5) continue
+    if (Math.hypot(x-half,y-half)>radius) continue
     const dark = seams.some(([a,b,c,d])=>{
       const u=c-a, v=d-b
       const t=Math.min(1,Math.max(0,((x-a)*u+(y-b)*v)/(u*u+v*v)))
-      return Math.hypot(x-a-u*t,y-b-v*t)<1
+      return Math.hypot(x-a-u*t,y-b-v*t)<seamWidth
     })
     rgba.writeUInt32LE(dark ? 0xff211c17 : 0xffe9c179, (y*size+x)*4)
   }

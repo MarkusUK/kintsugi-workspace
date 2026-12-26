@@ -208,9 +208,20 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   assert.equal(pairRes.status, 200)
   const setCookie = pairRes.headers.get('set-cookie')
   assert.ok(setCookie && setCookie.includes(auth.COOKIE_NAME + '='))
+  assert.match(setCookie, /SameSite=Lax/)
+  assert.match(setCookie, /Expires=/)
   const cookieHeader = setCookie.split(';')[0]
   const pairBody = await pairRes.json()
   assert.equal(pairBody.device.name, 'Test Phone')
+  assert.ok(pairBody.token)
+
+  // Mobile PWA cold-launch restore re-issues session cookie from saved bearer token
+  const restoreRes = await fetch(baseUrl + '/api/remote/restore', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + pairBody.token }
+  })
+  assert.equal(restoreRes.status, 200)
+  assert.match(restoreRes.headers.get('set-cookie') || '', /SameSite=Lax/)
 
   // Start a connected 2-pane workspace on the PC host and emit output BEFORE remote connects
   const started = host.startWorkspace({
@@ -290,4 +301,5 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   remote.revokeDeviceConnections(pairBody.device.id)
   assert.equal(await closedPromise, 4001)
   assert.equal((await fetch(baseUrl + '/api/initial', { headers: { Cookie: cookieHeader } })).status, 401)
+  assert.equal((await fetch(baseUrl + '/api/remote/restore', { method: 'POST', headers: { Authorization: 'Bearer ' + pairBody.token } })).status, 401)
 })

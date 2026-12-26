@@ -119,6 +119,7 @@ if ('serviceWorker' in navigator) {
       pingTimer = null
       if (ws === socket) ws = null
       if (event.code === 4001) {
+        try { localStorage.removeItem('kin.remoteToken.v1') } catch {}
         location.replace('/')
         return
       }
@@ -156,6 +157,7 @@ if ('serviceWorker' in navigator) {
     releaseResize() { wsSend({ type: 'pty:releaseResize' }) },
     reconnect() { connectWs() },
     async logout() {
+      try { localStorage.removeItem('kin.remoteToken.v1') } catch {}
       try { await api('/api/remote/logout', 'POST', {}) } catch {}
       location.replace('/')
     }

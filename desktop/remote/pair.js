@@ -3,10 +3,20 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 }
 
+const TOKEN_KEY = 'kin.remoteToken.v1'
 const form = document.getElementById('pairForm')
 const errorEl = document.getElementById('pairError')
 const autoEl = document.getElementById('pairAuto')
 const submitBtn = form.querySelector('button[type=submit]')
+
+function saveToken(token) {
+  if (!token) return
+  try { localStorage.setItem(TOKEN_KEY, token) } catch {}
+}
+
+function clearToken() {
+  try { localStorage.removeItem(TOKEN_KEY) } catch {}
+}
 
 async function redeem(payload) {
   errorEl.textContent = ''
@@ -19,12 +29,35 @@ async function redeem(payload) {
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok || !body.ok) throw Error(body.error || 'Pairing failed.')
+    saveToken(body.token)
     location.replace('/')
   } catch (err) {
     autoEl.hidden = true
     errorEl.textContent = err.message || 'Pairing failed.'
     submitBtn.disabled = false
   }
+}
+
+async function tryRestoreSavedDevice() {
+  let saved = ''
+  try { saved = localStorage.getItem(TOKEN_KEY) || '' } catch {}
+  if (!saved) return
+  autoEl.textContent = 'Reconnecting paired device…'
+  autoEl.hidden = false
+  try {
+    const res = await fetch('/api/remote/restore', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Authorization: 'Bearer ' + saved }
+    })
+    const body = await res.json().catch(() => ({}))
+    if (res.ok && body.ok) {
+      location.replace('/')
+      return
+    }
+    clearToken()
+  } catch {}
+  autoEl.hidden = true
 }
 
 form.addEventListener('submit', event => {
@@ -42,4 +75,6 @@ if (qrToken) {
   try { history.replaceState({}, '', '/') } catch {}
   autoEl.hidden = false
   redeem({ token: qrToken })
+} else {
+  tryRestoreSavedDevice()
 }

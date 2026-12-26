@@ -232,12 +232,26 @@ function createRemoteServer({ host, store, auth, log, github, appVersion = '0.0.
           userAgent: req.headers['user-agent'] || ''
         })
         onClientsChanged()
-        return sendJson(res, 200, { ok: true, device: result.device }, {
+        return sendJson(res, 200, { ok: true, device: result.device, token: result.token }, {
           'Set-Cookie': auth.sessionCookie(result.token, isSecureRequest(req))
         })
       } catch (err) {
         return sendJson(res, 401, { ok: false, error: err.message })
       }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/remote/restore') {
+      const authHeader = String(req.headers.authorization || '')
+      const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+      const device = rawToken ? auth.verifyToken(rawToken) : null
+      if (!device) {
+        return sendJson(res, 401, { ok: false, error: 'Saved device session is no longer valid.' }, {
+          'Set-Cookie': auth.clearCookie(isSecureRequest(req))
+        })
+      }
+      return sendJson(res, 200, { ok: true, device }, {
+        'Set-Cookie': auth.sessionCookie(rawToken, isSecureRequest(req))
+      })
     }
 
     if (req.method === 'POST' && pathname === '/api/remote/logout') {

@@ -244,19 +244,22 @@ function createRemoteAuth(filePath) {
   }
 
   function sessionCookie(token, secure = false) {
+    const maxAgeSec = 60 * 60 * 24 * 180
+    const expires = new Date(Date.now() + maxAgeSec * 1000).toUTCString()
     const parts = [
       `${COOKIE_NAME}=${encodeURIComponent(token)}`,
       'Path=/',
       'HttpOnly',
-      'SameSite=Strict',
-      'Max-Age=' + (60 * 60 * 24 * 180)
+      'SameSite=Lax',
+      `Max-Age=${maxAgeSec}`,
+      `Expires=${expires}`
     ]
     if (secure) parts.push('Secure')
     return parts.join('; ')
   }
 
   function clearCookie(secure = false) {
-    const parts = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0']
+    const parts = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0', 'Expires=Thu, 01 Jan 1970 00:00:00 GMT']
     if (secure) parts.push('Secure')
     return parts.join('; ')
   }

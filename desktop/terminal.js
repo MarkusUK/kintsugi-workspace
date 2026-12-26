@@ -333,6 +333,21 @@ async function startTeam(values){
   providers.forEach((_,i)=>installTerminal(w,i,w.boxes[i]))
   focusPane(w.active)
 }
+const myClientId=()=>window.__KIN_REMOTE__?(window.kinRemote?.clientId||''):'desktop'
+const isMyController=(w,id)=>{
+  const owner=w?.controllers?.[id]
+  if(!owner)return !window.__KIN_REMOTE__
+  return owner===myClientId()
+}
+function applyPassiveResize(w,id,cols,rows){
+  const term=w?.terms?.[id]
+  if(!term||!Number.isInteger(cols)||!Number.isInteger(rows))return
+  if(term.cols===cols&&term.rows===rows)return
+  w.syncingSize??=[]
+  w.syncingSize[id]=true
+  try{term.resize(cols,rows)}catch{}
+  finally{w.syncingSize[id]=false}
+}
 function installTerminal(workspace,i,box){
     if(workspace.terms[i])return
     workspace.boxes[i]=box
@@ -365,7 +380,10 @@ function installTerminal(workspace,i,box){
     })
     workspace.terms[i]=term
     workspace.fits[i]=fit
-    term.onResize(({cols,rows})=>kin.resize(workspace.id,i,cols,rows))
+    term.onResize(({cols,rows})=>{
+      if(workspace.syncingSize?.[i])return
+      kin.resize(workspace.id,i,cols,rows)
+    })
     term.onData(chunk=>{
       if(!workspace.alive[i])return
       workspace.lastInputAt??=[]
@@ -449,11 +467,16 @@ function installTerminal(workspace,i,box){
     },true)
     const observer=new ResizeObserver(()=>{
       if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)return
+      if(!isMyController(workspace,i))return
       if(box.isConnected&&box.clientWidth&&box.clientHeight)fit.fit()
     })
     observer.observe(box)
     workspace.observers[i]=observer
-    if(box.isConnected&&box.clientWidth&&box.clientHeight&&!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)){
+    const owner=workspace.controllers?.[i]
+    const dims=workspace.dims?.[i]
+    if(owner&&owner!==myClientId()&&dims?.cols&&dims?.rows){
+      applyPassiveResize(workspace,i,dims.cols,dims.rows)
+    }else if(box.isConnected&&box.clientWidth&&box.clientHeight&&!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)){
       fit.fit()
       kin.resize(workspace.id,i,term.cols,term.rows)
     }
@@ -1017,9 +1040,16 @@ function focusPane(i){
   const id=team.slots[team.active]
   const panMode=!!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)
   if(!panMode&&team.boxes[id]?.clientWidth){
-    team.fits[id]?.fit()
-    const t=team.terms[id]
-    if(t&&(!window.__KIN_REMOTE__||window.innerWidth>=900))kin.claimResize?.(team.id,id,t.cols,t.rows)
+    const canClaim=!window.__KIN_REMOTE__||window.innerWidth>=900
+    if(canClaim){
+      team.controllers=team.controllers||{}
+      team.controllers[id]=myClientId()
+      team.fits[id]?.fit()
+      const t=team.terms[id]
+      if(t)kin.claimResize?.(team.id,id,t.cols,t.rows)
+    }else if(isMyController(team,id)){
+      team.fits[id]?.fit()
+    }
   }
   work.querySelectorAll('article').forEach(a=>a.classList.toggle('active',Number(a.dataset.pane)===team.active))
   if(!(window.__KIN_REMOTE__&&window.innerWidth<900))team.terms[id]?.focus()
@@ -1210,9 +1240,21 @@ work.addEventListener('keydown',e=>{
     work.querySelector(`.workspaceTab[data-workspace-id="${id}"] .tabSelect`)?.focus()
   }
 })
+work.addEventListener('pointerdown',e=>{
+  const pane=e.target.closest('article')
+  if(!pane||e.target.closest('button')||!team)return
+  const slot=Number(pane.dataset.pane)
+  const id=team.slots[slot]
+  if(!isMyController(team,id)&&(!window.__KIN_REMOTE__||window.innerWidth>=900)){
+    focusPane(slot)
+  }
+})
 work.addEventListener('focusin',e=>{
   const pane=e.target.closest('article')
-  if(pane&&!e.target.closest('button')&&Number(pane.dataset.pane)!==team.active)focusPane(Number(pane.dataset.pane))
+  if(!pane||e.target.closest('button')||!team)return
+  const slot=Number(pane.dataset.pane)
+  const id=team.slots[slot]
+  if(slot!==team.active||!isMyController(team,id))focusPane(slot)
 })
 document.addEventListener('keydown',e=>{
   if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor)return
@@ -1418,8 +1460,17 @@ kin.resized?.(({workspace,id,cols,rows,controllerId})=>{
   w.dims[id]={cols,rows}
   w.controllers=w.controllers||{}
   w.controllers[id]=controllerId
-  if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900&&w.terms[id]){
-    try{w.terms[id].resize(cols,rows)}catch{}
+  const mine=myClientId()
+  if(controllerId&&controllerId!==mine){
+    // Keep passive viewer xterm grid matched to ConPTY dimensions so TUI cursor math never garbles.
+    applyPassiveResize(w,id,cols,rows)
+  }else if(controllerId===mine&&w.terms[id]&&w.boxes[id]?.isConnected&&w.boxes[id].clientWidth){
+    const panMode=!!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)
+    if(!panMode){
+      w.fits[id]?.fit()
+      const t=w.terms[id]
+      if(t&&(t.cols!==cols||t.rows!==rows))kin.claimResize?.(w.id,id,t.cols,t.rows)
+    }
   }
   window.dispatchEvent(new CustomEvent('kin:pty-resized',{detail:{workspace,id,cols,rows,controllerId}}))
 })

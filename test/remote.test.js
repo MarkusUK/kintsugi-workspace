@@ -295,11 +295,21 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
   const notes = await mcpCall(key0, 'get_project_memory', {})
   assert.ok(notes.some(n => n.title === 'GPU Note'))
 
-  // Revoking device disconnects live WebSocket with code 4001 and blocks future requests
+  // Revoking device disconnects live WebSocket with code 4001, releases resize lease back to desktop, and blocks future requests
+  const releasedPromise = new Promise(resolve => {
+    const onResized = evt => {
+      if (evt.controllerId === 'desktop' && evt.id === 0) {
+        host.off('pty:resized', onResized)
+        resolve(evt)
+      }
+    }
+    host.on('pty:resized', onResized)
+  })
   const closedPromise = new Promise(resolve => ws.once('close', code => resolve(code)))
   auth.revokeDevice(pairBody.device.id)
   remote.revokeDeviceConnections(pairBody.device.id)
   assert.equal(await closedPromise, 4001)
+  assert.equal((await releasedPromise).controllerId, 'desktop')
   assert.equal((await fetch(baseUrl + '/api/initial', { headers: { Cookie: cookieHeader } })).status, 401)
   assert.equal((await fetch(baseUrl + '/api/remote/restore', { method: 'POST', headers: { Authorization: 'Bearer ' + pairBody.token } })).status, 401)
 })

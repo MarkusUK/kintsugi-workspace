@@ -23,7 +23,8 @@ const icons = {
   bell:'M3 17h18q-2-3-2-7a7 7 0 0 0-14 0q0 4-2 7m7 3q2 3 4 0',
   alert:'M12 3 2 20h20zM12 9v5m0 3.5h.01',
   terminal:'M4 5l7 7-7 7m9 0h8', code:'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
-  mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8'
+  mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8',
+  power:'M12 3v8M18.36 6.64a9 9 0 1 1-12.73 0'
 }
 const icon = name => `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
 const btn = (action,label,cls='',title='') => `<button type="button" class="${cls}" data-action="${action}" ${title?`title="${escapeText(title)}" aria-label="${escapeText(title)}"`:''}>${label}</button>`

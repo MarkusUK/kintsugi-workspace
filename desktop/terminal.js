@@ -122,7 +122,7 @@ function workspaceBar(w){
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
     <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
-    ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
+    ${tool('fullscreen','expand','Enter full screen')}${btn('stop',icon('power'),'tool danger stopWorkspaceBtn',isTerm?'Close terminal':'Stop workspace')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
   if(!w)return

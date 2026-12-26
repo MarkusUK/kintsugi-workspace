@@ -572,8 +572,7 @@
     padding-left: 4px;
     gap: 4px;
   }
-  .remoteClient .bar .addPaneBtn,
-  .remoteClient .bar [data-action="stop"] {
+  .remoteClient .bar .addPaneBtn {
     padding: 5px 8px;
     font-size: 12px;
     min-height: 30px;

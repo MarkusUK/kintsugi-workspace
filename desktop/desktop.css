@@ -272,6 +272,8 @@ html:not(:has(dialog[open])) .immersive:not(.peek) .bar:not(:hover):not(:focus-w
   transform:none;box-shadow:0 10px 28px #000b
 }
 .bar [data-action="immersive"].activeToggle{color:var(--accent);background:var(--chip)}
+.bar .stopWorkspaceBtn{color:#f1a68d}
+.bar .stopWorkspaceBtn:hover{background:#3a1f1a;color:#ffcec2}
 @media(prefers-reduced-motion:reduce){.immersive .bar{transition:none}}
 .grid{display:grid;flex:1;min-height:0;position:relative;grid-template-columns:var(--width) minmax(0,1fr);grid-template-rows:var(--height) minmax(0,1fr);gap:1px;background:#514737}
 .grid article{background:#000;display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}

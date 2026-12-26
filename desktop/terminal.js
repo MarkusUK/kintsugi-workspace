@@ -121,7 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+button('history','Activity','log')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',isTerm?'Close terminal':'Stop workspace','danger')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -1024,6 +1024,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   work.hidden=false
   work.replaceChildren(w.root)
   work.className=w.zoom===-1?'':'solo'
+  w.root.querySelector('[data-action=immersive]')?.classList.remove('activeToggle')
   ensureWorkspaceTerminals(w)
   renderWorkspaceTabs(w)
   renderPaneQuickSwitch(w)
@@ -1138,7 +1139,19 @@ async function terminalAction(type,arg,button){
     case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
     case 'fullscreen':return setFullscreen(!isFullscreen())
     case 'voice':return window.kinVoice?.toggle?.()
-    case 'immersive':work.classList.toggle('immersive');focusPane(team.active);break
+    case 'immersive':{
+      const hidden=work.classList.toggle('immersive')
+      work.classList.remove('peek')
+      const btn=work.querySelector('[data-action=immersive]')
+      if(btn){
+        const tip=hidden?'Pin toolbar · Alt+Shift+I (or Esc)':'Hide toolbar · Alt+Shift+I'
+        btn.title=tip
+        btn.setAttribute('aria-label',tip)
+        btn.classList.toggle('activeToggle',hidden)
+      }
+      focusPane(team.active)
+      break
+    }
     case 'history':return journal(teamProject()?keyOf(teamProject()):'')
     case 'home':return navigate('dashboard')
     case 'stop':{
@@ -1164,6 +1177,32 @@ async function terminalAction(type,arg,button){
 }
 work.addEventListener('dblclick',e=>{
   if(e.target.closest('.strip')&&!e.target.closest('button'))maximise(Number(e.target.closest('article').dataset.pane))
+})
+let peekHideTimer=null
+function showImmersiveBar(){
+  if(!work.classList.contains('immersive'))return
+  clearTimeout(peekHideTimer)
+  peekHideTimer=null
+  work.classList.add('peek')
+}
+function scheduleHideImmersiveBar(){
+  clearTimeout(peekHideTimer)
+  peekHideTimer=setTimeout(()=>{
+    peekHideTimer=null
+    if(!work.querySelector('.bar:hover')&&!work.querySelector('.bar:focus-within')){
+      work.classList.remove('peek')
+    }
+  },340)
+}
+work.addEventListener('pointermove',e=>{
+  if(!work.classList.contains('immersive'))return
+  const rect=work.getBoundingClientRect()
+  const y=e.clientY-rect.top
+  if(y<=10||e.target.closest('.bar'))showImmersiveBar()
+  else if(work.classList.contains('peek')&&y>46&&!peekHideTimer)scheduleHideImmersiveBar()
+})
+work.addEventListener('pointerleave',()=>{
+  if(work.classList.contains('immersive')&&work.classList.contains('peek'))scheduleHideImmersiveBar()
 })
 work.addEventListener('auxclick',e=>{
   if(e.button!==1)return

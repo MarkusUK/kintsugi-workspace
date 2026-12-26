@@ -259,9 +259,20 @@ dialog .row input{margin:7px 0}
 .bar .tabClose{min-height:0;padding:0}
 .bar .quickTermBtn{min-height:0;padding:0 7px}
 .bar .quickTermCaret{min-height:0;padding:0 5px;font-size:11px}
-.immersive .bar{position:absolute;inset:0 0 auto;z-index:10;transform:translateY(calc(-100% + 3px))}
-html:not(:has(dialog[open])) .immersive .bar:not(:hover):not(:focus-within){app-region:no-drag}
-.immersive .bar:is(:hover,:focus-within){transform:none}
+.immersive .bar{
+  position:absolute;inset:0 0 auto;z-index:15;
+  transform:translateY(calc(-100% + 3px));
+  transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .16s ease
+}
+.immersive .bar::after{
+  content:"";position:absolute;left:0;right:0;top:100%;height:12px
+}
+html:not(:has(dialog[open])) .immersive:not(.peek) .bar:not(:hover):not(:focus-within){app-region:no-drag}
+.immersive.peek .bar,.immersive .bar:is(:hover,:focus-within){
+  transform:none;box-shadow:0 10px 28px #000b
+}
+.bar [data-action="immersive"].activeToggle{color:var(--accent);background:var(--chip)}
+@media(prefers-reduced-motion:reduce){.immersive .bar{transition:none}}
 .grid{display:grid;flex:1;min-height:0;position:relative;grid-template-columns:var(--width) minmax(0,1fr);grid-template-rows:var(--height) minmax(0,1fr);gap:1px;background:#514737}
 .grid article{background:#000;display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
 .grid.trio article:first-child{grid-column:1/-1}

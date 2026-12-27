@@ -339,9 +339,8 @@ if ('serviceWorker' in navigator) {
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
-      else window.dispatchEvent(new CustomEvent('kin:remote-reconnected'))
+    if (!document.hidden && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      connectWs()
     }
   })
   window.addEventListener('online', () => {

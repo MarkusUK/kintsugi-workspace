@@ -346,7 +346,7 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: radial-gradient(circle at top, #221d15 0%, #121211 65%);
+  background: radial-gradient(circle at top, color-mix(in srgb, var(--accent) 12%, var(--bg)) 0%, var(--bg) 65%);
 }
 .pairScreen {
   width: min(440px, 100%);
@@ -354,7 +354,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
 }
 .pairCard {
   padding: 28px 24px;
-  border-color: #5b4b32;
+  border-color: var(--line);
+  background: linear-gradient(180deg, var(--panel), var(--bg));
   box-shadow: 0 22px 60px #000a;
 }
 .pairBrand {
@@ -374,8 +375,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
 .pairNotice {
   padding: 12px 14px;
   border-radius: 9px;
-  border: 1px solid #6b5736;
-  background: #231e16;
+  border: 1px solid var(--line);
+  background: var(--chip);
   color: var(--accent);
   margin-bottom: 14px;
   font-size: 14px;
@@ -404,59 +405,6 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   margin-bottom: 0;
 }
 
-/* Remote connection footer strip (sits cleanly above Log connected + version) */
-.remoteFooterStrip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 6px -14px -6px;
-  padding: 7px 14px;
-  border-top: 1px solid var(--line);
-  background: #141311;
-}
-.remoteFooterStrip .remoteLogoutBtn {
-  width: auto;
-  min-height: 0;
-  padding: 2px 4px;
-  font-size: 12px;
-}
-.collapsed .remoteFooterStrip {
-  display: none;
-}
-
-/* Remote connection indicator pill */
-.remoteBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid #4d412d;
-  background: #201d17;
-  color: var(--accent);
-  white-space: nowrap;
-}
-.remoteBadge i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--green);
-}
-.remoteBadge.reconnecting i {
-  background: #f4c56a;
-  animation: tabPulse 1.3s ease-in-out infinite;
-}
-.remoteBadge.offline {
-  border-color: #74453a;
-  color: #f1a68d;
-}
-.remoteBadge.offline i {
-  background: #f1a68d;
-}
 .remoteDisconnectBanner {
   position: fixed;
   top: 0;
@@ -500,27 +448,69 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   }
   .remoteClient main {
     padding: 12px 14px calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 24px);
+    overflow-x: hidden;
   }
   .remoteClient main .hero {
     margin: -12px -14px 8px;
-    height: 132px;
+    height: 124px;
     padding: 0 14px;
   }
   .remoteClient main .hero h1 {
-    font-size: 26px;
+    font-size: 25px;
   }
   .remoteClient main > :is(.heading, .warning):first-child,
   .remoteClient main > .hero + .heading {
     margin: -12px -14px 12px;
     padding: 10px 14px;
+    gap: 8px;
   }
-  .remoteClient .metrics,
+  .remoteClient .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px;
+  }
+  .remoteClient .metrics > button {
+    padding: 12px 13px;
+  }
+  .remoteClient .metrics > button b {
+    font-size: 26px;
+  }
+  .remoteClient .metrics > button:nth-child(3):last-child {
+    grid-column: 1 / -1;
+  }
   .remoteClient .pair,
   .remoteClient .settings,
   .remoteClient .lower,
   .remoteClient .lanes,
-  .remoteClient .memoGrid {
+  .remoteClient .memoGrid,
+  .remoteClient .repoGrid {
     grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .remoteClient .repoToolbar,
+  .remoteClient .pageToolbar,
+  .remoteClient .projectSummaryBar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .remoteClient .repoSummary,
+  .remoteClient .projectToolbarInfo {
+    margin-left: 0;
+    white-space: normal;
+    width: 100%;
+  }
+  .remoteClient .projectPickerWrap,
+  .remoteClient .projectToolbar #workerFilter {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+  }
+  .remoteClient .dashCard {
+    padding: 14px;
+  }
+  .remoteClient .dashCard .heading {
+    flex-wrap: wrap;
+  }
+  .remoteClient .dashCard .heading h2 {
+    white-space: normal;
   }
   .remoteClient .controls {
     flex-direction: column;
@@ -535,13 +525,42 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   .remoteClient .headingLine > .result {
     display: none;
   }
-  .remoteClient .registry {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
   .remoteClient .layoutPicker {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .remoteClient #toast:not(:empty) {
+    bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 12px);
+    z-index: 65;
+  }
+  .remoteClient.inMobileWorkspace #toast:not(:empty) {
+    bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 114px);
+  }
+
+  /* Mobile More sheet (Board, Memory, Settings, Host + Sign out) */
+  #mobileMoreMenu {
+    position: fixed;
+    right: 10px;
+    bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 8px);
+    z-index: 50;
+    width: min(260px, calc(100vw - 20px));
+    background: linear-gradient(180deg, var(--panel), var(--bg));
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    box-shadow: 0 18px 46px #000c;
+    overflow: hidden;
+  }
+  .mobileHostTitle {
+    gap: 7px;
+  }
+  .mobileHostDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--accent);
+  }
+  .mobileHostDot.reconnecting { background: #f4c56a; }
+  .mobileHostDot.offline { background: #f1a68d; }
 
   /* Bottom navigation bar */
   #mobileNav:not([hidden]) {
@@ -554,8 +573,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     z-index: 35;
     min-height: var(--mobile-nav-h);
     padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
-    background: #171614f2;
-    border-top: 1px solid #473c2b;
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    border-top: 1px solid var(--line);
     backdrop-filter: blur(12px);
   }
   #mobileNav button {
@@ -579,7 +598,7 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   }
   #mobileNav button.current {
     color: var(--accent);
-    background: #272219;
+    background: var(--chip);
   }
   #mobileNav .navBadge {
     position: absolute;
@@ -615,7 +634,7 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     z-index: 20;
     display: flex;
     flex-direction: column;
-    background: #121211;
+    background: var(--bg);
     padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
     overscroll-behavior: none;
   }
@@ -632,25 +651,23 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   .remoteClient .bar {
     height: 44px;
     padding: 0 8px;
-    gap: 6px;
+    gap: 5px;
   }
   .remoteClient .bar [data-action="toggleSidebar"],
   .remoteClient .bar [data-action="fullscreen"],
   .remoteClient .bar [data-action="immersive"],
   .remoteClient .bar [data-action="history"],
   .remoteClient .bar [data-action="voice"],
+  .remoteClient .bar [data-action="attachImage"],
+  .remoteClient .bar .quickTermGroup,
+  .remoteClient .bar .barDivider,
   .remoteClient .bar .paneQuickSwitch,
   .remoteClient .bar .home {
     display: none !important;
   }
   .remoteClient .bar .row {
-    padding-left: 4px;
-    gap: 4px;
-  }
-  .remoteClient .bar .addPaneBtn {
-    padding: 5px 8px;
-    font-size: 12px;
-    min-height: 30px;
+    padding-left: 2px;
+    gap: 2px;
   }
 
   /* Mobile single-pane switcher + Fit/Pan bar */
@@ -659,8 +676,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     align-items: center;
     gap: 6px;
     padding: 6px 8px;
-    background: #171613;
-    border-bottom: 1px solid #352e23;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
     overflow-x: auto;
     scrollbar-width: none;
     flex: none;
@@ -674,8 +691,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-height: 32px;
     padding: 4px 10px;
     border-radius: 999px;
-    border: 1px solid #443928;
-    background: #211e18;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--muted);
     font-size: 12px;
     white-space: nowrap;
@@ -704,7 +721,7 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     border-radius: 999px;
     font-size: 10px;
     font-weight: 700;
-    background: #3a2f1d;
+    background: var(--chip);
     color: var(--accent);
   }
   .mobileFitBtn {
@@ -713,8 +730,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-height: 30px;
     padding: 4px 9px;
     border-radius: 7px;
-    border: 1px solid #4d412d;
-    background: #221f19;
+    border: 1px solid var(--line);
+    background: var(--chip);
     color: var(--accent);
     font-size: 11px;
     font-weight: 600;
@@ -777,8 +794,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     display: flex;
     flex-direction: column;
     flex: none;
-    background: #181714;
-    border-top: 1px solid #534530;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
     padding: 6px 8px;
     gap: 6px;
     z-index: 25;
@@ -799,8 +816,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-width: 38px;
     padding: 4px 10px;
     border-radius: 7px;
-    border: 1px solid #473d2e;
-    background: #24211b;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--text);
     font: 600 12px/1 "Cascadia Mono", Consolas, monospace;
     justify-content: center;
@@ -832,8 +849,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-height: 40px;
     padding: 0;
     border-radius: 9px;
-    border: 1px solid #4a3f2e;
-    background: #23201a;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--muted);
     font: 700 11px/1 "Cascadia Mono", Consolas, monospace;
     justify-content: center;
@@ -841,7 +858,7 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   .composerToggleKeys.active {
     color: var(--accent);
     border-color: var(--accent);
-    background: #2f281c;
+    background: var(--chip);
   }
   .composerVoiceBtn {
     flex: none;
@@ -850,8 +867,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-height: 40px;
     padding: 0;
     border-radius: 9px;
-    border: 1px solid #4a3f2e;
-    background: #23201a;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--accent);
     justify-content: center;
   }
@@ -872,8 +889,8 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     min-height: 40px;
     padding: 0;
     border-radius: 9px;
-    border: 1px solid #4a3f2e;
-    background: #23201a;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--muted);
     justify-content: center;
   }
@@ -895,13 +912,13 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
     flex: 1 1 auto;
     min-height: 40px;
     max-height: 120px;
-    padding: 9px 12px;
+    padding: 8px 11px;
     margin: 0;
     border-radius: 10px;
-    border: 1px solid #524530;
-    background: #10100f;
+    border: 1px solid var(--line);
+    background: var(--bg);
     color: var(--text);
-    font: 15px/1.35 system-ui, -apple-system, sans-serif;
+    font: 16px/1.35 system-ui, -apple-system, sans-serif;
     resize: none;
     overflow-y: auto;
   }

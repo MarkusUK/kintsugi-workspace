@@ -5,6 +5,7 @@ function memory(){
   const allNotes=items().sort((a,b)=>Number(b.pinned)-Number(a.pinned))
   const sharedCount=allNotes.filter(n=>n.shared).length
   const pinnedCount=allNotes.filter(n=>n.pinned).length
+  if((memoFilter==='shared'&&!sharedCount)||(memoFilter==='pinned'&&!pinnedCount))memoFilter='all'
   const notes=allNotes.filter(n=>{
     if(memoFilter==='shared'&&!n.shared)return false
     if(memoFilter==='pinned'&&!n.pinned)return false

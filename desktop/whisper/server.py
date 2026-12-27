@@ -6,6 +6,7 @@ decodes 16kHz PCM WAV natively via Python wave+numpy (bypassing PyAV metadata_er
 and supports fast live preview (?preview=1) alongside full beam-5 transcription.
 """
 import argparse
+import hmac
 import io
 import json
 import os
@@ -109,7 +110,18 @@ def decode_wav_to_float32_16k(raw_bytes: bytes):
         channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
         framerate = wf.getframerate()
-        frames = wf.readframes(wf.getnframes())
+        nframes = wf.getnframes()
+        if channels < 1 or channels > 8:
+            raise ValueError(f"Unsupported WAV channels: {channels}")
+        if framerate < 4000 or framerate > 192000:
+            raise ValueError(f"Unsupported WAV sample rate: {framerate}")
+        max_input_frames = framerate * 600
+        frames = wf.readframes(min(nframes, max_input_frames))
+    frame_bytes = sampwidth * channels
+    usable = (len(frames) // frame_bytes) * frame_bytes
+    if usable <= 0:
+        return np.zeros(0, dtype=np.float32)
+    frames = frames[:usable]
     if sampwidth == 2:
         audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
     elif sampwidth == 4:
@@ -119,7 +131,7 @@ def decode_wav_to_float32_16k(raw_bytes: bytes):
     if channels > 1:
         audio = audio.reshape(-1, channels).mean(axis=1)
     if framerate != 16000 and len(audio) > 0:
-        target_len = max(1, int(round(len(audio) * 16000.0 / framerate)))
+        target_len = min(16000 * 600, max(1, int(round(len(audio) * 16000.0 / framerate))))
         x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
         x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
         audio = np.interp(x_new, x_old, audio).astype(np.float32)
@@ -139,19 +151,35 @@ def extension_for_mime(mime: str) -> str:
     return ".webm"
 
 
-def make_handler(state: ModelState):
+def make_handler(state: ModelState, auth_token: str = ""):
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            try:
+                self.request.settimeout(30)
+            except OSError:
+                pass
+
         def log_message(self, fmt, *args):
             pass
 
+        def is_authorized(self) -> bool:
+            if not auth_token:
+                return True
+            got = self.headers.get("X-Whisper-Token", "")
+            return bool(got) and hmac.compare_digest(got, auth_token)
+
         def send_json(self, code: int, payload: dict):
             raw = json.dumps(payload).encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def do_GET(self):
             parsed = urlparse(self.path)
@@ -171,6 +199,15 @@ def make_handler(state: ModelState):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if not self.is_authorized():
+                self.send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+
+            if parsed.path == "/shutdown":
+                self.send_json(200, {"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
             if parsed.path == "/warmup":
                 try:
                     state.ensure_loaded()
@@ -211,7 +248,7 @@ def make_handler(state: ModelState):
             t0 = time.perf_counter()
             try:
                 is_wav = len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE"
-                if is_wav or "wav" in mime.lower():
+                if is_wav:
                     audio_input = decode_wav_to_float32_16k(audio_bytes)
                     if len(audio_input) < 1600:
                         self.send_json(200, {
@@ -279,7 +316,9 @@ def main():
     if args.preload:
         threading.Thread(target=lambda: _safe_preload(state), daemon=True).start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
+    auth_token = os.environ.get("KIN_WHISPER_TOKEN", "").strip()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state, auth_token))
+    server.daemon_threads = True
     sys.stdout.write(f"KintsugiWhisper listening on http://127.0.0.1:{args.port} (model={args.model})\n")
     sys.stdout.flush()
     try:

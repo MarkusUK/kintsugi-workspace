@@ -143,7 +143,7 @@
       window.kinRemote?.releaseResize()
       const dims = w.dims?.[id]
       if (dims?.cols && dims?.rows) {
-        try { term.resize(dims.cols, dims.rows) } catch {}
+        window.applyPassiveResize?.(w, id, dims.cols, dims.rows)
       }
     } else if (w.boxes[id]?.clientWidth) {
       w.fits[id]?.fit()
@@ -156,7 +156,7 @@
     const ws = document.getElementById('workspace')
     const inWorkspace = !!(ws && team && !ws.hidden && isPhone())
     document.body.classList.toggle('inMobileWorkspace', inWorkspace)
-    if (!ws || !team || ws.hidden) return
+    if (!inWorkspace) return
 
     let paneBar = team.root.querySelector('.mobilePaneBar')
     if (!paneBar) {
@@ -187,7 +187,7 @@
           <button type="button" class="composerVoiceBtn" id="mobileVoiceBtn" title="Voice input" aria-label="Voice input" aria-pressed="false">${icon('mic')}</button>
           <button type="button" class="composerAttachBtn" id="mobileAttachBtn" title="Attach screenshot or photo" aria-label="Attach screenshot or photo">${icon('image')}</button>
           <input type="file" id="mobileImageInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-          <textarea id="mobilePromptInput" rows="1" placeholder="Type or tap mic, then tap Send…" enterkeyhint="send"></textarea>
+          <textarea id="mobilePromptInput" rows="1" placeholder="Prompt or tap mic…" enterkeyhint="send"></textarea>
           <button type="button" class="cta composerSendBtn" id="mobilePromptSend">Send</button>
         </div>`
       ws.append(dock)
@@ -245,6 +245,15 @@
           if (file) window.kinVoice?.uploadImageFile?.(file, input)
         }
       }
+      input.addEventListener('paste', event => {
+        const items = [...(event.clipboardData?.items || [])]
+        const imgItem = items.find(it => it.type && it.type.startsWith('image/'))
+        if (!imgItem) return
+        const file = imgItem.getAsFile()
+        if (!file) return
+        event.preventDefault()
+        window.kinVoice?.uploadImageFile?.(file, input)
+      })
       const autoSize = () => {
         input.style.height = 'auto'
         input.style.height = Math.min(110, Math.max(40, input.scrollHeight)) + 'px'
@@ -260,6 +269,7 @@
       input.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault()
+          if (window.kinVoice?.listening && window.kinVoice.stopAndSend?.()) return
           sendMobilePrompt()
         }
       })
@@ -267,12 +277,10 @@
       ws.append(dock)
     }
 
-    if (isPhone()) {
-      const slot = Math.max(0, Math.min(team.active || 0, team.slots.length - 1))
-      team.root.querySelectorAll('.grid article').forEach(a => {
-        a.classList.toggle('active', Number(a.dataset.pane) === slot)
-      })
-    }
+    const slot = Math.max(0, Math.min(team.active || 0, team.slots.length - 1))
+    team.root.querySelectorAll('.grid article').forEach(a => {
+      a.classList.toggle('active', Number(a.dataset.pane) === slot)
+    })
   }
 
   function sendMobilePrompt() {
@@ -341,24 +349,78 @@
     }
   }
 
+  let mobileMoreSheet = null
+  function closeMobileMore() {
+    if (mobileMoreSheet) mobileMoreSheet.hidden = true
+  }
+  function toggleMobileMore() {
+    if (!mobileMoreSheet) {
+      mobileMoreSheet = document.createElement('div')
+      mobileMoreSheet.id = 'mobileMoreMenu'
+      mobileMoreSheet.hidden = true
+      document.body.append(mobileMoreSheet)
+      mobileMoreSheet.addEventListener('click', event => {
+        if (event.target.closest('[data-action]') || event.target.closest('.mobileMoreLogout')) {
+          if (event.target.closest('.mobileMoreLogout')) window.kinRemote?.logout()
+          closeMobileMore()
+        }
+      })
+      document.addEventListener('pointerdown', event => {
+        if (mobileMoreSheet && !mobileMoreSheet.hidden &&
+          !mobileMoreSheet.contains(event.target) &&
+          !event.target.closest('#mobileMoreBtn')) {
+          closeMobileMore()
+        }
+      }, true)
+    }
+    if (!mobileMoreSheet.hidden) {
+      closeMobileMore()
+      return
+    }
+    const label = hostLabelText()
+    const state = window.kinRemote?.state || 'connected'
+    mobileMoreSheet.innerHTML = `
+      <div class="popHead">
+        <strong class="mobileHostTitle"><i class="mobileHostDot ${h(state)}"></i><span>${h(label)}</span></strong>
+        <button type="button" class="link popMiniBtn mobileMoreLogout">Sign out</button>
+      </div>
+      <div class="popBody">
+        <button type="button" class="popMenuItem${page === 'board' ? ' isActive' : ''}" data-action="page:board">${icon('board')}<span>Task board</span></button>
+        <button type="button" class="popMenuItem${page === 'memory' ? ' isActive' : ''}" data-action="page:memory">${icon('book')}<span>Memory</span></button>
+        <button type="button" class="popMenuItem${page === 'settings' ? ' isActive' : ''}" data-action="page:settings">${icon('settings')}<span>Settings</span></button>
+      </div>`
+    mobileMoreSheet.hidden = false
+  }
+
   function renderMobileNav() {
     if (!mobileNav) return
+    if (!isPhone()) {
+      mobileNav.hidden = true
+      closeMobileMore()
+      return
+    }
     const items = [
       ['workspace', 'desk', 'Work'],
       ['dashboard', 'grid', 'Home'],
-      ['activity', 'log', 'Log'],
-      ['board', 'board', 'Board'],
-      ['memory', 'book', 'Memory']
+      ['repositories', 'folder', 'Repos'],
+      ['activity', 'log', 'Log']
     ]
     const liveWorkspaces = [...teams.values()].filter(w => w.alive.some(Boolean)).length
     const anyWorking = [...teams.values()].some(w => isWorkspaceWorking(w))
+    const moreActive = page === 'board' || page === 'memory' || page === 'settings'
     mobileNav.hidden = false
-    mobileNav.innerHTML = items.map(([id, sym, label]) => {
+    const nextHtml = items.map(([id, sym, label]) => {
       const badgeHtml = id === 'workspace' && liveWorkspaces
         ? `<span class="navBadge${anyWorking ? ' working' : ''}">${liveWorkspaces}</span>`
         : ''
       return `<button type="button" class="${page === id ? 'current' : ''}" data-action="page:${id}">${icon(sym)}<span>${label}</span>${badgeHtml}</button>`
-    }).join('')
+    }).join('') +
+      `<button type="button" id="mobileMoreBtn" class="${moreActive ? 'current' : ''}">${icon('more')}<span>More</span></button>`
+    if (mobileNav.dataset.lastHtml !== nextHtml) {
+      mobileNav.dataset.lastHtml = nextHtml
+      mobileNav.innerHTML = nextHtml
+      mobileNav.querySelector('#mobileMoreBtn')?.addEventListener('click', toggleMobileMore)
+    }
   }
 
   function hostLabelText() {
@@ -437,7 +499,7 @@
     const term = w?.terms[snap.id]
     if (!term) return
     if (panMode && isPhone() && snap.cols && snap.rows) {
-      try { term.resize(snap.cols, snap.rows) } catch {}
+      window.applyPassiveResize?.(w, snap.id, snap.cols, snap.rows)
     }
     if (typeof snap.data === 'string' && snap.data.length) {
       term.reset()
@@ -486,7 +548,9 @@
 
   let chromeTimer = null
   const shellEl = document.getElementById('shell')
-  const observerOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] }
+  const asideEl = shellEl?.querySelector('aside')
+  const wsEl = document.getElementById('workspace')
+  const shellObserverOpts = { childList: true, attributes: true, attributeFilter: ['hidden', 'class'] }
   function syncChromeNow() {
     chromeTimer = null
     observer.disconnect()
@@ -495,7 +559,9 @@
       injectRemoteHostChrome()
       ensureMobileWorkspaceChrome()
     } finally {
-      observer.observe(shellEl, observerOpts)
+      if (shellEl) observer.observe(shellEl, shellObserverOpts)
+      if (asideEl) observer.observe(asideEl, { childList: true })
+      if (wsEl) observer.observe(wsEl, { childList: true, attributes: true, attributeFilter: ['hidden'] })
     }
   }
   function scheduleChromeSync() {
@@ -503,8 +569,17 @@
     chromeTimer = requestAnimationFrame(syncChromeNow)
   }
   const observer = new MutationObserver(scheduleChromeSync)
-  observer.observe(shellEl, observerOpts)
+  if (shellEl) observer.observe(shellEl, shellObserverOpts)
+  if (asideEl) observer.observe(asideEl, { childList: true })
+  if (wsEl) observer.observe(wsEl, { childList: true, attributes: true, attributeFilter: ['hidden'] })
   window.addEventListener('kin:workspaces-synced', scheduleChromeSync)
+  window.addEventListener('kin:workspace-resumed', () => {
+    scheduleChromeSync()
+    if (isPhone()) setTimeout(applyMobileViewportMode, 60)
+  })
+  document.addEventListener('click', event => {
+    if (event.target.closest('[data-action]')) scheduleChromeSync()
+  })
   window.addEventListener('resize', () => {
     syncVisualViewport()
     scheduleChromeSync()

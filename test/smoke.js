@@ -662,7 +662,7 @@ async function smoke() {
     assert.equal((await windowState()).fullscreen,true)
     // Simulate a stale toolbar state while Electron is still fullscreen.
     await p.evaluate(()=>syncFullscreen(false))
-    await click('home')
+    await click('page:dashboard')
     await p.locator('main .hero').waitFor()
     assert.ok(await p.locator('aside').isVisible())
     assert.deepEqual(await windowState(),{maximized:false,fullscreen:false})

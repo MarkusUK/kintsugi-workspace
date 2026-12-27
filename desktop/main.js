@@ -119,6 +119,7 @@ function askConfirm({ title, detail = '', path: location = '', badge = '', accep
 }
 
 function initHostServices() {
+  if (host) return
   const userData = app.getPath('userData')
   store = createStore(path.join(userData, 'kin-store.json'), ({ all }) => {
     send('store:changed', all)
@@ -248,11 +249,13 @@ function finishQuit() {
   syncPowerBlocker()
   disableTray()
   if (window && !window.isDestroyed()) window.destroy()
-  Promise.allSettled([
+  const shutdownWork = Promise.allSettled([
     whisper ? whisper.close() : Promise.resolve(),
     remoteServer ? remoteServer.stop() : Promise.resolve(),
     Promise.resolve(log.close())
-  ]).finally(() => app.exit(0))
+  ])
+  const deadline = new Promise(resolve => setTimeout(resolve, 4000))
+  Promise.race([shutdownWork, deadline]).finally(() => app.exit(0))
 }
 
 function onClose(event) {
@@ -275,7 +278,8 @@ function onClose(event) {
     }).then(choice => {
       closePrompting = false
       if (choice === 'secondary') { finishQuit(); return }
-      if (choice === 'accept' && window && !window.isDestroyed() && !quitting) window.hide()
+      quitting = false
+      if (choice === 'accept' && window && !window.isDestroyed()) window.hide()
     })
     return
   }
@@ -338,11 +342,20 @@ function openWindow() {
   window.on('close', onClose)
   window.on('enter-full-screen', () => send('fullscreen:changed', true))
   window.on('leave-full-screen', () => send('fullscreen:changed', false))
+  window.on('hide', () => host?.setDesktopAttached(false))
+  window.on('minimize', () => host?.setDesktopAttached(false))
+  window.on('closed', () => host?.setDesktopAttached(false))
+  window.on('restore', () => {
+    host?.setDesktopAttached(true)
+    host?.resetDesktopBackpressure()
+  })
   window.on('show', () => {
+    host?.setDesktopAttached(true)
     host?.resetDesktopBackpressure()
     send('log:changed')
     send('workspace:state', { reason: 'show', workspace: null, workspaces: host.listWorkspaces() })
   })
+  if (hidden) host?.setDesktopAttached(false)
   if (!hidden) {
     window.once('ready-to-show', restoreWindow)
     window.webContents.once('did-finish-load', () => {
@@ -409,9 +422,16 @@ handle('remote:toggle', async enabled => {
   return buildRemoteStatus()
 })
 handle('remote:port', async port => {
+  const prevPort = remoteAuth.settings().port
   remoteAuth.setPort(port)
   if (remoteAuth.settings().enabled) {
-    await remoteServer.start(remoteAuth.settings().port)
+    try {
+      await remoteServer.start(remoteAuth.settings().port)
+    } catch (err) {
+      remoteAuth.setPort(prevPort)
+      await remoteServer.start(prevPort).catch(() => {})
+      throw err
+    }
   }
   send('remote:changed')
   return buildRemoteStatus()
@@ -643,6 +663,7 @@ handle('stop', async workspace => {
     })
     if (!ok) return false
   }
+  if (host.getWorkspace(workspace) !== w) return true
   host.stopWorkspace(workspace)
   return true
 })

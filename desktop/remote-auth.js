@@ -183,6 +183,22 @@ function createRemoteAuth(filePath) {
     }
   }
 
+  function safeEqualUtf8(a, b) {
+    const ba = Buffer.from(String(a), 'utf8')
+    const bb = Buffer.from(String(b), 'utf8')
+    return ba.length === bb.length && crypto.timingSafeEqual(ba, bb)
+  }
+
+  let persistTimer = null
+  function schedulePersist() {
+    if (persistTimer) return
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      try { persist() } catch {}
+    }, 5000)
+    persistTimer.unref?.()
+  }
+
   function redeemPairing(input, meta = {}, now = Date.now()) {
     prunePairings(now)
     if (isRateLimited(now)) throw Error('Too many failed pairing attempts. Try again in a few minutes.')
@@ -195,10 +211,8 @@ function createRemoteAuth(filePath) {
     let matchedKey = null
     for (const [key, entry] of pairings) {
       if (entry.expiresAt <= now) continue
-      const tokenMatch = entry.token.length === raw.length &&
-        crypto.timingSafeEqual(Buffer.from(entry.token), Buffer.from(raw))
-      const codeMatch = entry.code.length === normalizedCode.length &&
-        crypto.timingSafeEqual(Buffer.from(entry.code), Buffer.from(normalizedCode))
+      const tokenMatch = safeEqualUtf8(entry.token, raw)
+      const codeMatch = safeEqualUtf8(entry.code, normalizedCode)
       if (tokenMatch || codeMatch) {
         matchedKey = key
         break
@@ -237,7 +251,7 @@ function createRemoteAuth(filePath) {
     if (!safeEqualHex(device.tokenHash, sha256(rawToken))) return null
     if (now - (device.lastSeenAt || 0) > 60000) {
       device.lastSeenAt = now
-      try { persist() } catch {}
+      schedulePersist()
     }
     return publicDevice(device)
   }

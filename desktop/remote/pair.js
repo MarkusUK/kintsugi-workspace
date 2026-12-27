@@ -55,8 +55,14 @@ async function tryRestoreSavedDevice() {
       location.replace('/')
       return
     }
-    clearToken()
-  } catch {}
+    if (res.status === 401 || res.status === 403) {
+      clearToken()
+    } else {
+      errorEl.textContent = 'Your PC is currently unreachable (restarting or offline). Retry in a moment.'
+    }
+  } catch {
+    errorEl.textContent = 'Could not reach your PC over Tailscale yet. Check that Kintsugi is running.'
+  }
   autoEl.hidden = true
 }
 

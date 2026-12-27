@@ -19,7 +19,10 @@ function attachmentsDir(dataDir = null) {
   return path.join(base, 'attachments')
 }
 
+let lastPruneAt = 0
 function pruneOldAttachments(dir, now = Date.now()) {
+  if (now - lastPruneAt < 60 * 60 * 1000) return
+  lastPruneAt = now
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile()) continue
@@ -32,12 +35,23 @@ function pruneOldAttachments(dir, now = Date.now()) {
   } catch {}
 }
 
+function detectImageExt(buf) {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return '.png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return '.jpg'
+  if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) return '.gif'
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return '.webp'
+  return null
+}
+
 function saveImageAttachment(buffer, { mimeType = 'image/png', filename = '', dataDir = null } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw Error('Empty image upload.')
   if (buffer.length > MAX_IMAGE_BYTES) throw Error('Image is too large (max 15 MB).')
   const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase()
-  const ext = MIME_TO_EXT[cleanMime]
-  if (!ext) throw Error('Unsupported image type. Use PNG, JPEG, WebP, or GIF.')
+  const mimeExt = MIME_TO_EXT[cleanMime]
+  if (!mimeExt) throw Error('Unsupported image type. Use PNG, JPEG, WebP, or GIF.')
+  const magicExt = detectImageExt(buffer)
+  if (!magicExt) throw Error('Invalid image file content. Upload a valid PNG, JPEG, WebP, or GIF.')
+  const ext = magicExt
 
   const dir = attachmentsDir(dataDir)
   fs.mkdirSync(dir, { recursive: true })

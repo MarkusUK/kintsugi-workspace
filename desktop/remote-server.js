@@ -173,6 +173,35 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     }
   }
 
+  let staleDrainTimer = null
+  function scheduleStaleDrain() {
+    if (staleDrainTimer) return
+    staleDrainTimer = setTimeout(() => {
+      staleDrainTimer = null
+      let anyRemaining = false
+      const snapCache = new Map()
+      for (const [ws, info] of clients) {
+        if (ws.readyState !== 1 || !info.staleSessions.size) continue
+        if (ws.bufferedAmount > WS_MAX_BUFFERED / 2) {
+          anyRemaining = true
+          continue
+        }
+        for (const key of [...info.staleSessions]) {
+          info.staleSessions.delete(key)
+          let snap = snapCache.get(key)
+          if (snap === undefined) {
+            const [wId, sId] = key.split(':').map(Number)
+            snap = host.getSnapshot(wId, sId) || null
+            snapCache.set(key, snap)
+          }
+          if (snap) sendWs(ws, { type: 'pty:snapshot', ...snap })
+        }
+      }
+      if (anyRemaining) scheduleStaleDrain()
+    }, 180)
+    staleDrainTimer.unref?.()
+  }
+
   function broadcastPtyData({ workspace, id, data }) {
     if (!clients.size) return
     const key = workspace + ':' + id
@@ -182,12 +211,11 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       if (ws.bufferedAmount > WS_MAX_BUFFERED) {
         // Never block the PC's ConPTY for a sleeping or slow phone; resync via snapshot later.
         info.staleSessions.add(key)
+        scheduleStaleDrain()
         continue
       }
       if (info.staleSessions.has(key)) {
-        info.staleSessions.delete(key)
-        const snap = host.getSnapshot(workspace, id)
-        if (snap) sendWs(ws, { type: 'pty:snapshot', ...snap })
+        scheduleStaleDrain()
         continue
       }
       try { ws.send(text) } catch {}
@@ -240,6 +268,24 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
 </svg>`
   }
 
+  let drivesCache = { at: 0, list: [] }
+  async function getWindowsDrives() {
+    if (process.platform !== 'win32') return [{ label: '/', path: '/' }]
+    const now = Date.now()
+    if (drivesCache.list.length && now - drivesCache.at < 30000) return drivesCache.list
+    const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+    const checks = letters.map(letter => {
+      const drive = letter + ':\\'
+      return Promise.race([
+        fs.promises.access(drive).then(() => ({ label: letter + ':', path: drive })),
+        new Promise((_, reject) => setTimeout(() => reject(Error('timeout')), 600))
+      ]).catch(() => null)
+    })
+    const results = (await Promise.all(checks)).filter(Boolean)
+    drivesCache = { at: now, list: results }
+    return results
+  }
+
   async function listHostFolders(requestedDir = '') {
     let scanDirs = []
     try {
@@ -248,11 +294,12 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     } catch {}
     const roots = []
     const seenRoots = new Set()
-    const addRoot = (label, dirPath) => {
+    const addRoot = async (label, dirPath) => {
       if (!dirPath) return
       try {
-        const resolved = fs.realpathSync(dirPath)
-        if (!fs.statSync(resolved).isDirectory()) return
+        const resolved = await fs.promises.realpath(dirPath)
+        const st = await fs.promises.stat(resolved)
+        if (!st.isDirectory()) return
         const key = resolved.toLowerCase()
         if (seenRoots.has(key)) return
         seenRoots.add(key)
@@ -261,16 +308,11 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     }
     for (const d of scanDirs) {
       const base = d.split(/[\\/]/).filter(Boolean).pop() || d
-      addRoot(base, d)
+      await addRoot(base, d)
     }
-    addRoot('Home', os.homedir())
-    if (process.platform === 'win32') {
-      for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
-        const drive = letter + ':\\'
-        if (fs.existsSync(drive)) addRoot(letter + ':', drive)
-      }
-    } else {
-      addRoot('/', '/')
+    await addRoot('Home', os.homedir())
+    for (const drv of await getWindowsDrives()) {
+      await addRoot(drv.label, drv.path)
     }
 
     const startDir = (requestedDir && typeof requestedDir === 'string' && requestedDir.trim())
@@ -287,18 +329,20 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       throw Error('Cannot read folder: ' + (err.message || err))
     }
 
+    const dirEntries = entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$') && !/^System Volume Information$/i.test(e.name))
     const folders = []
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const name = entry.name
-      if (name.startsWith('.') || name.startsWith('$') || /^System Volume Information$/i.test(name)) continue
-      const fullPath = path.join(cwd, name)
-      let isGit = false
-      try {
-        await fs.promises.access(path.join(fullPath, '.git'))
-        isGit = true
-      } catch {}
-      folders.push({ name, path: fullPath, isGit })
+    for (let i = 0; i < dirEntries.length; i += 16) {
+      const batch = dirEntries.slice(i, i + 16)
+      const checked = await Promise.all(batch.map(async entry => {
+        const fullPath = path.join(cwd, entry.name)
+        let isGit = false
+        try {
+          await fs.promises.access(path.join(fullPath, '.git'))
+          isGit = true
+        } catch {}
+        return { name: entry.name, path: fullPath, isGit }
+      }))
+      folders.push(...checked)
     }
     folders.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
     return { cwd, parent, roots, folders }
@@ -391,6 +435,12 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     }
 
     if (req.method === 'POST' && pathname === '/api/remote/logout') {
+      const current = auth.verifyRequest(req)
+      if (current) {
+        auth.revokeDevice(current.id)
+        revokeDeviceConnections(current.id)
+        onClientsChanged()
+      }
       return sendJson(res, 200, { ok: true }, {
         'Set-Cookie': auth.clearCookie(isSecureRequest(req))
       })
@@ -641,36 +691,38 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       let msg
       try { msg = JSON.parse(String(raw)) } catch { return }
       if (!msg || typeof msg !== 'object') return
-      switch (msg.type) {
-        case 'ping':
-          sendWs(ws, { type: 'pong', ts: Date.now() })
-          break
-        case 'pty:attach': {
-          const snap = host.getSnapshot(Number(msg.workspace), Number(msg.id))
-          if (snap) sendWs(ws, { type: 'pty:snapshot', ...snap })
-          break
-        }
-        case 'pty:input':
-          if (typeof msg.data === 'string' && msg.data.length <= 256 * 1024) {
-            host.writeInput(Number(msg.workspace), Number(msg.id), msg.data, clientId)
+      try {
+        switch (msg.type) {
+          case 'ping':
+            sendWs(ws, { type: 'pong', ts: Date.now() })
+            break
+          case 'pty:attach': {
+            const snap = host.getSnapshot(Number(msg.workspace), Number(msg.id))
+            if (snap) sendWs(ws, { type: 'pty:snapshot', ...snap })
+            break
           }
-          break
-        case 'pty:resize':
-          host.resize(Number(msg.workspace), Number(msg.id), Number(msg.cols), Number(msg.rows), clientId, msg.force === true)
-          break
-        case 'pty:claimResize':
-          host.claimResize(
-            Number(msg.workspace),
-            Number(msg.id),
-            clientId,
-            Number.isInteger(msg.cols) ? msg.cols : null,
-            Number.isInteger(msg.rows) ? msg.rows : null
-          )
-          break
-        case 'pty:releaseResize':
-          host.releaseClient(clientId)
-          break
-      }
+          case 'pty:input':
+            if (typeof msg.data === 'string' && msg.data.length <= 256 * 1024) {
+              host.writeInput(Number(msg.workspace), Number(msg.id), msg.data, clientId)
+            }
+            break
+          case 'pty:resize':
+            host.resize(Number(msg.workspace), Number(msg.id), Number(msg.cols), Number(msg.rows), clientId, msg.force === true)
+            break
+          case 'pty:claimResize':
+            host.claimResize(
+              Number(msg.workspace),
+              Number(msg.id),
+              clientId,
+              Number.isInteger(msg.cols) ? msg.cols : null,
+              Number.isInteger(msg.rows) ? msg.rows : null
+            )
+            break
+          case 'pty:releaseResize':
+            host.releaseClient(clientId)
+            break
+        }
+      } catch {}
     })
 
     ws.on('close', () => {
@@ -683,74 +735,85 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     })
   }
 
-  async function start(port = auth.settings().port) {
-    if (server && listeningPort === port) return status()
-    if (server) await stop()
-
-    const httpServer = http.createServer((req, res) => {
-      handleHttp(req, res).catch(err => {
-        if (!res.headersSent) sendJson(res, 500, { error: err.message || 'Internal error' })
-      })
-    })
-    const wsServer = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 })
-
-    httpServer.on('upgrade', (req, socket, head) => {
-      let urlObj
-      try { urlObj = new URL(req.url, 'http://127.0.0.1') } catch {
-        socket.destroy(); return
-      }
-      if (urlObj.pathname !== '/ws' || !originAllowed(req)) {
-        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
-        socket.destroy()
-        return
-      }
-      const device = auth.verifyRequest(req)
-      if (!device) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
-        socket.destroy()
-        return
-      }
-      wsServer.handleUpgrade(req, socket, head, ws => handleWsConnection(ws, device))
-    })
-
-    await new Promise((resolve, reject) => {
-      httpServer.once('error', reject)
-      httpServer.listen(port, '127.0.0.1', () => {
-        httpServer.off('error', reject)
-        resolve()
-      })
-    })
-
-    server = httpServer
-    wss = wsServer
-    listeningPort = server.address().port
-
-    host.on('pty:data', onPtyData)
-    host.on('pty:exit', onPtyExit)
-    host.on('pty:resized', onPtyResized)
-    host.on('state', onHostState)
-    host.on('toast', onHostToast)
-    host.on('agent:alert', onHostAlert)
-
-    heartbeatTimer = setInterval(() => {
-      for (const [ws, info] of clients) {
-        if (!info.alive) {
-          try { ws.terminate() } catch {}
-          continue
-        }
-        info.alive = false
-        try { ws.ping() } catch {}
-      }
-    }, 25000)
-    heartbeatTimer.unref?.()
-
-    return status()
+  let lifecycleLock = Promise.resolve()
+  function withLifecycleLock(fn) {
+    const run = lifecycleLock.then(fn, fn)
+    lifecycleLock = run.catch(() => {})
+    return run
   }
 
-  async function stop() {
+  function start(port = auth.settings().port) {
+    return withLifecycleLock(async () => {
+      if (server && listeningPort === port) return status()
+      if (server) await stopInternal()
+
+      const httpServer = http.createServer((req, res) => {
+        handleHttp(req, res).catch(err => {
+          if (!res.headersSent) sendJson(res, 500, { error: err.message || 'Internal error' })
+        })
+      })
+      const wsServer = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 })
+
+      httpServer.on('upgrade', (req, socket, head) => {
+        let urlObj
+        try { urlObj = new URL(req.url, 'http://127.0.0.1') } catch {
+          socket.destroy(); return
+        }
+        if (urlObj.pathname !== '/ws' || !originAllowed(req)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n')
+          socket.destroy()
+          return
+        }
+        const device = auth.verifyRequest(req)
+        if (!device) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+          socket.destroy()
+          return
+        }
+        wsServer.handleUpgrade(req, socket, head, ws => handleWsConnection(ws, device))
+      })
+
+      await new Promise((resolve, reject) => {
+        httpServer.once('error', reject)
+        httpServer.listen(port, '127.0.0.1', () => {
+          httpServer.off('error', reject)
+          resolve()
+        })
+      })
+
+      server = httpServer
+      wss = wsServer
+      listeningPort = server.address().port
+
+      host.on('pty:data', onPtyData)
+      host.on('pty:exit', onPtyExit)
+      host.on('pty:resized', onPtyResized)
+      host.on('state', onHostState)
+      host.on('toast', onHostToast)
+      host.on('agent:alert', onHostAlert)
+
+      heartbeatTimer = setInterval(() => {
+        for (const [ws, info] of clients) {
+          if (!info.alive) {
+            try { ws.terminate() } catch {}
+            continue
+          }
+          info.alive = false
+          try { ws.ping() } catch {}
+        }
+      }, 25000)
+      heartbeatTimer.unref?.()
+
+      return status()
+    })
+  }
+
+  async function stopInternal() {
     if (!server) return status()
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
+    clearTimeout(staleDrainTimer)
+    staleDrainTimer = null
     host.off('pty:data', onPtyData)
     host.off('pty:exit', onPtyExit)
     host.off('pty:resized', onPtyResized)
@@ -760,7 +823,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
 
     for (const [ws, info] of clients) {
       host.releaseClient(info.clientId)
-      try { ws.close(1001, 'Remote server stopped') } catch {}
+      try { ws.terminate() } catch {}
     }
     clients.clear()
     const srv = server
@@ -769,9 +832,17 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     wss = null
     listeningPort = null
     try { wsSrv?.close() } catch {}
-    await new Promise(resolve => srv.close(() => resolve()))
+    try { srv.closeAllConnections?.() } catch {}
+    await new Promise(resolve => {
+      const fallback = setTimeout(resolve, 1500)
+      srv.close(() => { clearTimeout(fallback); resolve() })
+    })
     onClientsChanged()
     return status()
+  }
+
+  function stop() {
+    return withLifecycleLock(() => stopInternal())
   }
 
   function status() {

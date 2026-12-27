@@ -81,9 +81,9 @@ function parseNumstat(output) {
 
 async function getGitStatus(cwd) {
   const [porcelain, unstagedStat, stagedStat] = await Promise.all([
-    runGit(cwd, ['status', '--porcelain=v1', '-b', '-uall']),
-    runGit(cwd, ['diff', '--numstat']).catch(() => ''),
-    runGit(cwd, ['diff', '--cached', '--numstat']).catch(() => '')
+    runGit(cwd, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-b', '-uall']),
+    runGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--numstat']).catch(() => ''),
+    runGit(cwd, ['-c', 'core.quotepath=false', 'diff', '--cached', '--numstat']).catch(() => '')
   ])
   const parsed = parsePorcelain(porcelain)
   const uStats = parseNumstat(unstagedStat)
@@ -113,41 +113,62 @@ async function getGitStatus(cwd) {
   }
 }
 
+function isInsideRoot(root, candidate) {
+  const rel = path.relative(
+    process.platform === 'win32' ? root.toLowerCase() : root,
+    process.platform === 'win32' ? candidate.toLowerCase() : candidate
+  )
+  return !!rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
+}
+
 function safeResolveInRepo(cwd, relPath) {
   if (typeof relPath !== 'string' || !relPath.trim() || relPath.includes('\0')) {
     throw Error('Invalid file path.')
   }
   const root = fs.realpathSync(cwd)
   const full = path.resolve(root, relPath)
-  const rel = path.relative(root, full)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!isInsideRoot(root, full)) {
     throw Error('Path must stay inside the workspace repository.')
   }
+  const rel = path.relative(root, full)
   return { root, full, rel: rel.replaceAll('\\', '/') }
 }
 
 async function getGitFileDiff(cwd, relPath, { staged = false, untracked = false } = {}) {
-  const { full, rel } = safeResolveInRepo(cwd, relPath)
+  const { root, full, rel } = safeResolveInRepo(cwd, relPath)
   if (untracked) {
-    let stat
-    try { stat = fs.statSync(full) } catch { throw Error('File not found.') }
-    if (!stat.isFile()) return { path: rel, diff: '', truncated: false, binary: false }
-    const fd = fs.openSync(full, 'r')
+    let lstat
+    try { lstat = await fs.promises.lstat(full) } catch { throw Error('File not found.') }
+    if (lstat.isSymbolicLink()) {
+      const target = await fs.promises.readlink(full).catch(() => '')
+      return {
+        path: rel,
+        diff: `--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,1 @@\n+symlink -> ${target}`,
+        truncated: false,
+        binary: false
+      }
+    }
+    const realFull = await fs.promises.realpath(full)
+    if (!isInsideRoot(root, realFull)) {
+      throw Error('Path must stay inside the workspace repository.')
+    }
+    if (!lstat.isFile()) return { path: rel, diff: '', truncated: false, binary: false }
+    const handle = await fs.promises.open(realFull, 'r')
     try {
-      const readSize = Math.min(stat.size, MAX_UNTRACKED_BYTES)
+      const readSize = Math.min(lstat.size, MAX_UNTRACKED_BYTES)
       const buf = Buffer.alloc(readSize)
-      fs.readSync(fd, buf, 0, readSize, 0)
+      await handle.read(buf, 0, readSize, 0)
       if (buf.includes(0)) return { path: rel, diff: '', truncated: false, binary: true }
       const text = buf.toString('utf8')
       const lines = text.split(/\r?\n/).map(l => '+' + l).join('\n')
       return {
         path: rel,
         diff: `--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${text.split(/\r?\n/).length} @@\n${lines}`,
-        truncated: stat.size > MAX_UNTRACKED_BYTES,
+        truncated: lstat.size > MAX_UNTRACKED_BYTES,
         binary: false
       }
     } finally {
-      fs.closeSync(fd)
+      await handle.close()
     }
   }
 

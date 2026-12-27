@@ -77,10 +77,11 @@ async function launch(path='',fullscreen=false){
   const initial=await kin.resolveFolder(path)
   const running=workspaceFor(initial)
   if(running)return resume(running,fullscreen)
-  const saved=JSON.parse(readLayout('providers:',initial)||'[]')
+  let saved=[]
+  try{saved=JSON.parse(readLayout('providers:',initial)||'[]')}catch{saved=[]}
   // Existing three-pane presets were stored as arrays of command labels.
-  const choices=Array.isArray(saved)?saved:saved.providers
-  const layout=Object.hasOwn(layouts,saved.layout)?saved.layout:'trio'
+  const choices=Array.isArray(saved)?saved:(Array.isArray(saved?.providers)?saved.providers:[])
+  const layout=Object.hasOwn(layouts,saved?.layout)?saved.layout:'trio'
   show('Open workspace',`<form id="launch"><div class="chosenProject">
     ${icon('folder')}<div><strong>${h(projectName(initial))}</strong><div class="choicePath">${h(initial)}</div></div>
     ${btn('chooseProject','Change','link')}<input type="hidden" name="cwd" value="${h(initial)}"></div>
@@ -342,6 +343,13 @@ async function startTeam(values){
   if(result.existing)return resume(teams.get(result.existing),!!values.fullscreen)
   const {cwd}=result
   if(result.workspace&&result.workspace!==w.id){w.id=result.workspace;if(w.id>serial)serial=w.id}
+  const synced=teams.get(w.id)
+  if(synced&&synced!==w){
+    synced.cwd=cwd
+    resume(synced,!!values.fullscreen)
+    focusPane(synced.active)
+    return
+  }
   w.cwd=cwd
   teams.set(w.id,w)
   try{
@@ -373,6 +381,7 @@ function applyPassiveResize(w,id,cols,rows){
   try{term.resize(cols,rows)}catch{}
   finally{w.syncingSize[id]=false}
 }
+window.applyPassiveResize=applyPassiveResize
 function installTerminal(workspace,i,box){
     if(workspace.terms[i])return
     workspace.boxes[i]=box
@@ -616,7 +625,7 @@ async function refreshBranches(w){
   }catch(error){report(error)}
   finally{w.checking=false}
 }
-setInterval(()=>refreshBranches(team),3000)
+setInterval(()=>refreshBranches(team),window.__KIN_REMOTE__?10000:3000)
 const sessionName=(w,id)=>w.providers[id]+' · '+(id+1)
 function updateStrips(w){
   w.root.querySelectorAll('article').forEach((pane,slot)=>{
@@ -717,7 +726,9 @@ function openInboxMenu(slot){
   if(inboxSlot===slot)return closeInboxMenu()
   closeMenu()
   closeQuickMenu()
+  closeMoreMenu()
   closeInboxMenu()
+  window.kinAlerts?.closeMenu?.()
   const w=team
   const anchor=work.querySelectorAll('.paneInbox')[slot]
   if(!w||!anchor)return
@@ -784,7 +795,7 @@ function openQuickMenu(anchor){
   const rect=anchor.getBoundingClientRect()
   quickMenu.showPopover({source:anchor})
   const left=Math.max(6,Math.min(rect.right-quickMenu.offsetWidth,innerWidth-quickMenu.offsetWidth-6))
-  const top=rect.bottom+4+quickMenu.offsetHeight<=innerHeight?rect.bottom+4:rect.top-quickMenu.offsetHeight-4
+  const top=Math.max(6,rect.bottom+4+quickMenu.offsetHeight<=innerHeight?rect.bottom+4:rect.top-quickMenu.offsetHeight-4)
   quickMenu.style.left=left+'px'
   quickMenu.style.top=top+'px'
   quickMenu.querySelector('button')?.focus()
@@ -803,16 +814,18 @@ function openMoreMenu(anchor){
   const fs=isFullscreen()
   const canAddPane=!isTerm&&w.slots.length<4
   const title=isTerm?(w.shellName||'Terminal'):projectName(w.cwd)
+  const isPhoneView=!!window.__KIN_REMOTE__&&innerWidth<900
   moreMenu.innerHTML=`
     <div class="popHead">
       <strong>${icon(isTerm?'terminal':'desk')}<span>${h(title)}</span></strong>
       <span class="popStatusTag">${w.slots.length} pane${w.slots.length===1?'':'s'}</span>
     </div>
     <div class="popBody">
-      ${isTerm?'':`<button type="button" class="popMenuItem" data-action="addPane" ${canAddPane?'':'disabled'}>${icon('plus')}<span>Add pane</span><span class="popHint">${canAddPane?`${w.slots.length}/4`:'Max 4'}</span></button>
-      <div class="popSep"></div>`}
+      ${isTerm?'':`<button type="button" class="popMenuItem" data-action="addPane" ${canAddPane?'':'disabled'}>${icon('plus')}<span>Add pane</span><span class="popHint">${canAddPane?`${w.slots.length}/4`:'Max 4'}</span></button>`}
+      ${isPhoneView?`<button type="button" class="popMenuItem" data-action="quickTerminal:PowerShell">${icon('terminal')}<span>New terminal</span></button>`
+        :`${isTerm?'':'<div class="popSep"></div>'}
       <button type="button" class="popMenuItem${immersive?' isActive':''}" data-action="immersive">${icon('focus')}<span>${immersive?'Pin toolbar':'Hide toolbar'}</span><kbd class="popKbd">Alt+Shift+I</kbd></button>
-      <button type="button" class="popMenuItem${fs?' isActive':''}" data-action="fullscreen">${icon(fs?'small':'expand')}<span>${fs?'Exit full screen':'Full screen'}</span>${fs?'<span class="popStatusTag accent">On</span>':''}</button>
+      <button type="button" class="popMenuItem${fs?' isActive':''}" data-action="fullscreen">${icon(fs?'small':'expand')}<span>${fs?'Exit full screen':'Full screen'}</span>${fs?'<span class="popStatusTag accent">On</span>':''}</button>`}
       <div class="popSep"></div>
       <button type="button" class="popMenuItem popDanger" data-action="stop">${icon('power')}<span>${isTerm?'Close terminal':'Stop workspace'}</span></button>
     </div>`
@@ -903,8 +916,8 @@ function sessionMenu(slot){
   const below=innerHeight-rect.bottom
   menu.style.maxHeight=Math.max(below,rect.top)-10+'px'
   menu.showPopover({source:anchor})
-  menu.style.left=Math.min(rect.left,innerWidth-menu.offsetWidth-6)+'px'
-  menu.style.top=(menu.offsetHeight+6<=below?rect.bottom+3:rect.top-menu.offsetHeight-3)+'px'
+  menu.style.left=Math.max(6,Math.min(rect.left,innerWidth-menu.offsetWidth-6))+'px'
+  menu.style.top=Math.max(6,menu.offsetHeight+6<=below?rect.bottom+3:rect.top-menu.offsetHeight-3)+'px'
   menu.querySelector('button').focus()
 }
 
@@ -940,13 +953,23 @@ function attachSession(slot,id,w=team){
   closeInboxMenu()
   const other=w.slots.indexOf(id)
   const old=w.slots[slot]
-  w.boxes[old].remove()
+  w.boxes[old]?.remove()
   if(other!==-1)w.slots[other]=old
   w.slots[slot]=id
   const panes=w.root.querySelectorAll('article')
   for(const index of [slot,other]){
-    if(index!==-1)panes[index].append(w.boxes[w.slots[index]])
+    if(index===-1)continue
+    const sid=w.slots[index]
+    let box=w.boxes[sid]
+    if(!box){
+      box=document.createElement('div')
+      box.className='terminal'
+      box.id='term'+sid
+      w.boxes[sid]=box
+    }
+    panes[index].append(box)
   }
+  ensureWorkspaceTerminals(w)
   updateStrips(w)
   kin.workspaceLayout?.(w.id,{layout:w.layout,twoPaneLayout:w.twoPaneLayout,slots:w.slots})?.catch?.(()=>{})
   if(w===team)focusPane(slot)
@@ -1011,6 +1034,7 @@ async function addPane(w,target,split,resumeChecked){
     w.zoom=-1
     w.slots.push(id)
     rebuildWorkspaceGrid(w)
+    ensureWorkspaceTerminals(w)
     kin.workspaceLayout?.(w.id,{layout:w.layout,twoPaneLayout:w.twoPaneLayout,slots:w.slots})?.catch?.(()=>{})
     if(w===team)focusPane(w.slots.length-1)
     return
@@ -1083,10 +1107,11 @@ async function endSession(slot,id){
   const w=team
   if(w.slots.includes(id)||!await kin.endSession(w.id,id))return
   w.alive[id]=false
-  w.observers[id].disconnect()
-  w.terms[id].dispose()
-  for(const list of [w.providers,w.terms,w.observers,w.fits,w.boxes])delete list[id]
+  w.observers[id]?.disconnect()
+  w.terms[id]?.dispose()
+  for(const list of [w.providers,w.terms,w.observers,w.fits,w.boxes,w.limits,w.branches])delete list[id]
   if(w===team)closeMenu()
+  syncWorkspaceActivity(w)
   refreshWorkspaceIndicators()
 }
 function syncFullscreen(enabled){
@@ -1141,6 +1166,8 @@ function ensureWorkspaceTerminals(w){
 function resume(w=team,fullscreen=isFullscreen()){
   if(!w)return
   modal.close()
+  window.kinGitDrawer?.close?.()
+  window.kinAlerts?.closeMenu?.()
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
@@ -1168,6 +1195,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   setFullscreen(fullscreen)
   window.scrollTo(0,0)
   focusPane(w.active)
+  window.dispatchEvent(new CustomEvent('kin:workspace-resumed', { detail: { workspace: w.id } }))
 }
 function focusPane(i){
   if(!team)return
@@ -1295,8 +1323,8 @@ async function terminalAction(type,arg,button){
       const w=arg?teams.get(Number(arg)):team
       if(!w||!await kin.stop(w.id))return
       clearTimeout(w.busyTimer)
-      w.observers.forEach(o=>o.disconnect())
-      w.terms.forEach(t=>t.dispose())
+      w.observers.forEach(o=>o?.disconnect())
+      w.terms.forEach(t=>t?.dispose())
       teams.delete(w.id)
       if(w!==team){
         if(team)renderWorkspaceTabs(team)
@@ -1435,7 +1463,7 @@ work.addEventListener('focusin',e=>{
   if(slot!==team.active||!isMyController(team,id))focusPane(slot)
 })
 document.addEventListener('keydown',e=>{
-  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor||moreAnchor||document.getElementById('alertsMenu')?.matches(':popover-open'))return
+  if(work.hidden||!team||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor||moreAnchor||document.getElementById('alertsMenu')?.matches(':popover-open'))return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
   if(e.altKey&&e.shiftKey&&e.code==='KeyV'){e.preventDefault();terminalAction('voice')}
   const {zoom}=team
@@ -1484,7 +1512,7 @@ function hydrateTerminalSnapshot(w,id){
     const term=w.terms[id]
     if(!snap||!term||teams.get(w.id)!==w)return
     if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900&&snap.cols&&snap.rows){
-      try{term.resize(snap.cols,snap.rows)}catch{}
+      applyPassiveResize(w,id,snap.cols,snap.rows)
     }
     if(snap.data){
       term.reset()

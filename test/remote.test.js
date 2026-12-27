@@ -472,6 +472,7 @@ test('attachments saves valid images and validates MIME type and size', t => {
 
   assert.throws(() => saveImageAttachment(Buffer.alloc(0), { mimeType: 'image/png', dataDir: dir }), /Empty image/)
   assert.throws(() => saveImageAttachment(pngHeader, { mimeType: 'application/pdf', dataDir: dir }), /Unsupported image type/)
+  assert.throws(() => saveImageAttachment(Buffer.from('NOT_A_PNG_AT_ALL'), { mimeType: 'image/png', dataDir: dir }), /Invalid image file content/)
   assert.throws(() => saveImageAttachment(Buffer.alloc(MAX_IMAGE_BYTES + 1), { mimeType: 'image/png', dataDir: dir }), /too large/)
 })
 
@@ -558,4 +559,18 @@ test('remote git endpoints, image upload, and last-session snapshot persist clea
   const snapAfterStop = JSON.parse(store.get('kin.lastSession.v1') || '[]')
   assert.equal(snapAfterStop.length, 1)
   assert.equal(snapAfterStop[0].layout, 'columns')
+
+  // Multi-byte UTF-8 pairing code fails cleanly without throwing RangeError
+  const p2 = auth.createPairing()
+  assert.throws(() => auth.redeemPairing('🔥🎉🚀✨💯🎯'), /invalid or expired/i)
+  const redeemed = auth.redeemPairing(p2.code)
+  assert.ok(auth.verifyToken(redeemed.token))
+
+  // POST /api/remote/logout revokes the device token server-side
+  const logoutRes = await fetch(baseUrl + '/api/remote/logout', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + redeemed.token }
+  })
+  assert.equal(logoutRes.status, 200)
+  assert.equal(auth.verifyToken(redeemed.token), null)
 })

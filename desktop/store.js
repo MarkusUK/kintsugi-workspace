@@ -21,7 +21,14 @@ function safeWrite(file, content) {
   const tmp = file + '.' + crypto.randomUUID() + '.tmp'
   try {
     fs.writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx', flush: true })
-    fs.renameSync(tmp, file)
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        fs.renameSync(tmp, file)
+        return
+      } catch (err) {
+        if ((err.code !== 'EPERM' && err.code !== 'EBUSY') || attempt === 3) throw err
+      }
+    }
   } finally {
     try { fs.unlinkSync(tmp) } catch {}
   }
@@ -57,13 +64,21 @@ function createStore(filePath, onChange = () => {}) {
 
   function set(key, value) {
     if (!isSharedKey(key)) throw Error('Invalid store key.')
+    const hadKey = Object.hasOwn(state, key)
+    const prevValue = hadKey ? state[key] : undefined
     if (value === null || value === undefined) {
-      if (!Object.hasOwn(state, key)) return false
+      if (!hadKey) return false
       delete state[key]
     } else {
       state[key] = value
     }
-    persist()
+    try {
+      persist()
+    } catch (err) {
+      if (hadKey) state[key] = prevValue
+      else delete state[key]
+      throw err
+    }
     onChange({ key, value: Object.hasOwn(state, key) ? state[key] : null, all: snapshot() })
     return true
   }

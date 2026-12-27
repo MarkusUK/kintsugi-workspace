@@ -56,9 +56,12 @@ const kinStore=(()=>{
 kin.storeChanged?.(all=>{
   kinStore.hydrate(all)
   data.repos=withFolders(logRepos)
+  const busyEditing=(page==='settings'&&$('#settingsForm'))||
+    (page==='memory'&&($('#findMemo')?.value||$('[data-memo] input:checked')))||
+    (page==='repositories'&&document.activeElement?.id==='repoSearch')
   if(page==='workspace')renderShortcuts()
-  else if(!modal.open)render()
-  else sidebar()
+  else if(modal.open||busyEditing)sidebar()
+  else render()
 })
 const folderList=()=>{
   try{

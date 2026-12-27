@@ -70,6 +70,7 @@ function createWorkspaceHost({
   const workspaces = new Map()
   const shellExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
   let serial = 0
+  let desktopAttached = true
   let agyLimitCache = { at: 0, value: null, inflight: null }
   let idleSweepTimer = null
 
@@ -379,9 +380,11 @@ function createWorkspaceHost({
       if (w.terminals.get(id) === rec && rec.queue) {
         const data = rec.queue
         rec.queue = ''
-        rec.desktopUnacked += data.length
-        if (!rec.paused && rec.desktopUnacked >= PTY_HIGH_WATER) {
-          try { rec.pty.pause(); rec.paused = true } catch {}
+        if (desktopAttached) {
+          rec.desktopUnacked += data.length
+          if (!rec.paused && rec.desktopUnacked >= PTY_HIGH_WATER) {
+            try { rec.pty.pause(); rec.paused = true } catch {}
+          }
         }
         try { rec.headless.write(data) } catch {}
         extractOsc9Directory(data)
@@ -395,7 +398,7 @@ function createWorkspaceHost({
     ptyTerm.onData(chunk => {
       if (w.terminals.get(id) !== rec) return
       rec.queue += chunk
-      if (rec.queue.length >= PTY_HIGH_WATER && !rec.paused) {
+      if (desktopAttached && rec.queue.length >= PTY_HIGH_WATER && !rec.paused) {
         try { rec.pty.pause(); rec.paused = true } catch {}
       }
       if (!rec.timer) rec.timer = setTimeout(flush, 12)
@@ -407,6 +410,8 @@ function createWorkspaceHost({
       flush()
       try { rec.connection?.close() } catch {}
       rec.connection = null
+      try { rec.serializer?.dispose?.() } catch {}
+      try { rec.headless?.dispose?.() } catch {}
       w.terminals.delete(id)
       w.alive[id] = false
       w.exitCodes[id] = exitCode
@@ -596,11 +601,15 @@ function createWorkspaceHost({
     w.busyUntil[sessionId] = 0
     if (closeSlot) {
       const slotIdx = w.slots.indexOf(sessionId)
+      let removed = false
       if (slotIdx !== -1 && w.slots.length > 1) {
         w.slots.splice(slotIdx, 1)
         w.layout = defaultLayoutForCount(w.slots.length, w.twoPaneLayout)
+        removed = true
       }
-      delete w.providers[sessionId]
+      if (removed || !w.slots.includes(sessionId)) {
+        delete w.providers[sessionId]
+      }
     }
     emitState('session:stop', workspaceId)
     return true
@@ -611,8 +620,9 @@ function createWorkspaceHost({
     if (!w) return false
     if (patch.layout && Object.hasOwn(LAYOUT_PANES, patch.layout)) w.layout = patch.layout
     if (patch.twoPaneLayout === 'columns' || patch.twoPaneLayout === 'stacked') w.twoPaneLayout = patch.twoPaneLayout
-    if (Array.isArray(patch.slots) && patch.slots.length >= 1 && patch.slots.length <= 4) {
-      w.slots = patch.slots.filter(n => Number.isInteger(n) && n >= 0)
+    if (Array.isArray(patch.slots)) {
+      const cleaned = [...new Set(patch.slots.filter(n => Number.isInteger(n) && n >= 0 && n < w.providers.length && w.providers[n]))]
+      if (cleaned.length >= 1 && cleaned.length <= 4) w.slots = cleaned
     }
     emitState('layout', workspaceId)
     return true
@@ -642,8 +652,12 @@ function createWorkspaceHost({
     w.lastInputAt[sessionId] = Date.now()
     w.lastInputEnter[sessionId] = /[\r\n]/.test(data)
     if (clientId && !rec.controllerId) rec.controllerId = clientId
-    rec.pty.write(data)
-    return true
+    try {
+      rec.pty.write(data)
+      return true
+    } catch {
+      return false
+    }
   }
 
   function ackOutput(workspaceId, sessionId, bytes, clientId = 'desktop') {
@@ -656,6 +670,11 @@ function createWorkspaceHost({
         try { rec.pty.resume(); rec.paused = false } catch {}
       }
     }
+  }
+
+  function setDesktopAttached(attached) {
+    desktopAttached = !!attached
+    if (!desktopAttached) resetDesktopBackpressure()
   }
 
   function resetDesktopBackpressure() {
@@ -821,6 +840,7 @@ function createWorkspaceHost({
     writeInput,
     ackOutput,
     resetDesktopBackpressure,
+    setDesktopAttached,
     resize,
     claimResize,
     releaseClient,

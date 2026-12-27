@@ -221,8 +221,8 @@ function toggleSidebar(){
   try{localStorage.setItem('kin.sidebarCollapsed',String(collapsed))}
   catch{toast('Could not save sidebar preference.')}
   sidebar()
-  if(page==='workspace')focusPane(team.active)
-  else $('aside [data-action=toggleSidebar]').focus({preventScroll:true})
+  if(page==='workspace'&&team)focusPane(team.active)
+  else $('aside [data-action=toggleSidebar]')?.focus({preventScroll:true})
 }
 function sidebar(){
   const collapsed=shell.classList.contains('collapsed')
@@ -398,6 +398,7 @@ function updateRepoGrid(){
 function repositories(){
   const runningCount=[...teams.values()].filter(w=>w.kind!=='terminal').length
   const pinnedCount=visibleRepos().filter(r=>isProjectPinned(r)).length
+  if((repoFilter==='running'&&!runningCount)||(repoFilter==='pinned'&&!pinnedCount))repoFilter='all'
   const shown=filteredRepositories().length
   return titleRow('Repositories',
       button('page:settings','Scan folders','settings','plain')+
@@ -481,7 +482,7 @@ function settings(){
   return titleRow('Settings')+`<div class="settings"><section class="panel settingsCard"><h2>Repository discovery</h2>${s?`
     <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p>
     <label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
-    ${data.scanStatus.dirStatus.length?`<div class="scanDirChips">${data.scanStatus.dirStatus.map(d=>`<span class="popStatusTag${d.exists?'':' warn'}">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</span>`).join('')}</div>`:''}
+    ${data.scanStatus?.dirStatus?.length?`<div class="scanDirChips">${data.scanStatus.dirStatus.map(d=>`<span class="popStatusTag${d.exists?'':' warn'}">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</span>`).join('')}</div>`:''}
     <label>Scan depth<select name="scanDepth">${[1,2,3].map(n=>option(n,n,s.scanDepth)).join('')}</select></label>
     <label class="settingsCheck"><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
     <label class="settingsCheck"><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
@@ -497,10 +498,12 @@ function render(){
   const content=features[page]?.view || {dashboard,activity,repositories,settings}[page]
   $('main').innerHTML=banner+content()
   timeline()
-  if(cursor&&page==='activity'){
+  if(cursor&&(page==='activity'||page==='repositories')){
     const box=$('main input[type=search]')
-    box.focus({preventScroll:true})
-    box.setSelectionRange(...cursor)
+    if(box){
+      box.focus({preventScroll:true})
+      box.setSelectionRange(...cursor)
+    }
   }
 }
 function navigate(id,filtered=false){

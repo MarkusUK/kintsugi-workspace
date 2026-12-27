@@ -137,6 +137,13 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
   let installLog = ''
   let lastError = ''
   let closed = false
+  const whisperToken = crypto.randomBytes(24).toString('hex')
+  let pythonCache = { at: 0, py: undefined, sysPy: undefined }
+  let statusInflight = null
+
+  function invalidatePythonCache() {
+    pythonCache = { at: 0, py: undefined, sysPy: undefined }
+  }
 
   function persist() {
     if (configFile) safeWrite(configFile, JSON.stringify(config, null, 2) + '\n')
@@ -146,16 +153,30 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     return `http://127.0.0.1:${config.port}`
   }
 
-  async function resolvePython() {
+  function getCachedSystemPython() {
+    const now = Date.now()
+    if (pythonCache.sysPy !== undefined && now - pythonCache.at < 30000) return pythonCache.sysPy
+    pythonCache.sysPy = findSystemPython()
+    pythonCache.at = now
+    return pythonCache.sysPy
+  }
+
+  async function resolvePython(force = false) {
+    const now = Date.now()
+    if (!force && pythonCache.py !== undefined && now - pythonCache.at < 30000) return pythonCache.py
     const vpy = venvPythonPath(venvDir)
+    let found = null
     if (fs.existsSync(vpy) && await checkFasterWhisper(vpy)) {
-      return { exe: vpy, prefixArgs: [], inVenv: true }
+      found = { exe: vpy, prefixArgs: [], inVenv: true }
+    } else {
+      const sysPy = getCachedSystemPython()
+      if (sysPy && await checkFasterWhisper(sysPy.exe, sysPy.prefixArgs)) {
+        found = { ...sysPy, inVenv: false }
+      }
     }
-    const sysPy = findSystemPython()
-    if (sysPy && await checkFasterWhisper(sysPy.exe, sysPy.prefixArgs)) {
-      return { ...sysPy, inVenv: false }
-    }
-    return null
+    pythonCache.py = found
+    pythonCache.at = Date.now()
+    return found
   }
 
   async function health(port = config.port) {
@@ -173,14 +194,18 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     if (config.mode !== 'managed') return null
     try {
       const h = await health(config.port)
-      lastError = ''
-      return h
+      if (h.model === config.model && (config.device === 'auto' || h.device === config.device)) {
+        lastError = ''
+        return h
+      }
+      await stopServer()
     } catch {}
     if (closed) throw Error('Kintsugi is closing.')
     if (starting) return starting
 
     starting = (async () => {
       const py = await resolvePython()
+      if (closed) throw Error('Kintsugi is closing.')
       if (!py) {
         lastError = 'Local Whisper is not installed yet. Click "Install Local Whisper" in Settings.'
         throw Error(lastError)
@@ -196,14 +221,26 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
       ]
       const proc = spawn(py.exe, args, {
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, KIN_WHISPER_TOKEN: whisperToken }
       })
       child = proc
       childPort = config.port
       lastError = ''
       let stderrTail = ''
-      proc.stderr.on('data', d => {
+      let spawnError = null
+      proc.stdout?.resume()
+      proc.stderr?.on('data', d => {
         stderrTail = (stderrTail + String(d)).slice(-1200)
+      })
+      proc.on('error', err => {
+        spawnError = err
+        if (child === proc) {
+          child = null
+          childPort = null
+          lastError = err.message || 'Failed to launch Whisper Python process.'
+          onChange()
+        }
       })
       proc.once('exit', code => {
         if (child === proc) {
@@ -217,7 +254,8 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
       })
 
       for (let i = 0; i < 120; i++) {
-        if (child !== proc) {
+        if (spawnError) throw Error(spawnError.message || 'Failed to launch Whisper.')
+        if (closed || child !== proc) {
           throw Error(lastError || stderrTail.trim() || 'Whisper server exited during startup.')
         }
         await delay(250)
@@ -227,6 +265,7 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
           return h
         } catch {}
       }
+      await stopServer()
       throw Error(stderrTail.trim() || `Whisper server did not respond on port ${config.port}.`)
     })().finally(() => {
       starting = null
@@ -236,17 +275,40 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
 
   async function stopServer() {
     const proc = child
+    const portToStop = childPort || config.port
     child = null
     childPort = null
+    try {
+      await fetch(`http://127.0.0.1:${portToStop}/shutdown`, {
+        method: 'POST',
+        headers: { 'X-Whisper-Token': whisperToken },
+        signal: AbortSignal.timeout(1200)
+      })
+    } catch {}
     if (!proc) return
     await new Promise(resolve => {
-      const timer = setTimeout(() => {
-        try { proc.kill('SIGKILL') } catch {}
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
         resolve()
-      }, 2000)
+      }
+      const timer = setTimeout(() => {
+        if (process.platform === 'win32' && proc.pid) {
+          execFile('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => finish())
+        } else {
+          try { proc.kill('SIGKILL') } catch {}
+          finish()
+        }
+      }, 1500)
       timer.unref?.()
-      proc.once('exit', () => { clearTimeout(timer); resolve() })
-      try { proc.kill() } catch { clearTimeout(timer); resolve() }
+      proc.once('exit', finish)
+      if (process.platform === 'win32' && proc.pid) {
+        execFile('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {})
+      } else {
+        try { proc.kill() } catch { finish() }
+      }
     })
     onChange()
   }
@@ -288,6 +350,7 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
       })
       const ok = await checkFasterWhisper(vpy)
       if (!ok) throw Error('Installation finished, but faster-whisper could not be imported.')
+      invalidatePythonCache()
       installLog += '\nLocal Whisper installed successfully!'
       config.enabled = true
       config.mode = 'managed'
@@ -305,14 +368,15 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
 
   async function updateConfig(patch = {}) {
     const prev = { ...config }
-    if (typeof patch.enabled === 'boolean') config.enabled = patch.enabled
-    if (patch.mode === 'managed' || patch.mode === 'external') config.mode = patch.mode
-    if (patch.model && ALLOWED_MODELS.includes(patch.model)) config.model = patch.model
-    if (patch.device && ALLOWED_DEVICES.includes(patch.device)) config.device = patch.device
+    const next = { ...config }
+    if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled
+    if (patch.mode === 'managed' || patch.mode === 'external') next.mode = patch.mode
+    if (patch.model && ALLOWED_MODELS.includes(patch.model)) next.model = patch.model
+    if (patch.device && ALLOWED_DEVICES.includes(patch.device)) next.device = patch.device
     if (patch.port !== undefined) {
       const p = Number(patch.port)
       if (!Number.isInteger(p) || p < 1024 || p > 65535) throw Error('Choose a port between 1024 and 65535.')
-      config.port = p
+      next.port = p
     }
     if (typeof patch.externalUrl === 'string') {
       const trimmed = patch.externalUrl.trim()
@@ -320,11 +384,12 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
         let parsed
         try { parsed = new URL(trimmed) } catch { throw Error('Enter a valid http:// or https:// Whisper URL.') }
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw Error('Enter an http:// or https:// URL.')
-        config.externalUrl = parsed.href
+        next.externalUrl = parsed.href
       } else {
-        config.externalUrl = ''
+        next.externalUrl = ''
       }
     }
+    Object.assign(config, next)
     persist()
 
     const restartNeeded = prev.model !== config.model || prev.device !== config.device || prev.port !== config.port || prev.mode !== config.mode
@@ -378,7 +443,10 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     const url = `${managedUrl()}/transcribe${params.toString() ? '?' + params.toString() : ''}`
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': mimeType || 'audio/wav' },
+      headers: {
+        'Content-Type': mimeType || 'audio/wav',
+        'X-Whisper-Token': whisperToken
+      },
       body: audioBuffer,
       signal: AbortSignal.timeout(300000)
     })
@@ -389,34 +457,38 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     return body
   }
 
-  async function status() {
-    const py = await resolvePython()
-    const sysPy = findSystemPython()
-    let live = null
-    if (config.mode === 'managed') {
-      try { live = await health(config.port) } catch {}
-    }
-    return {
-      enabled: config.enabled,
-      mode: config.mode,
-      model: config.model,
-      device: config.device,
-      port: config.port,
-      externalUrl: config.externalUrl,
-      models: ALLOWED_MODELS,
-      installed: !!py,
-      pythonAvailable: !!sysPy || !!py,
-      venvDir,
-      installing,
-      installLog,
-      running: !!live || (config.mode === 'external' && !!config.externalUrl),
-      loaded: !!live?.loaded,
-      loading: !!live?.loading,
-      activeDevice: live?.device || (config.mode === 'external' ? 'external' : ''),
-      computeType: live?.computeType || '',
-      error: live?.error || lastError || '',
-      ready: config.enabled && (config.mode === 'external' ? !!config.externalUrl : !!py)
-    }
+  function status() {
+    if (statusInflight) return statusInflight
+    statusInflight = (async () => {
+      const py = await resolvePython()
+      const sysPy = getCachedSystemPython()
+      let live = null
+      if (config.mode === 'managed') {
+        try { live = await health(config.port) } catch {}
+      }
+      return {
+        enabled: config.enabled,
+        mode: config.mode,
+        model: config.model,
+        device: config.device,
+        port: config.port,
+        externalUrl: config.externalUrl,
+        models: ALLOWED_MODELS,
+        installed: !!py,
+        pythonAvailable: !!sysPy || !!py,
+        venvDir,
+        installing,
+        installLog,
+        running: !!live || (config.mode === 'external' && !!config.externalUrl),
+        loaded: !!live?.loaded,
+        loading: !!live?.loading,
+        activeDevice: live?.device || (config.mode === 'external' ? 'external' : ''),
+        computeType: live?.computeType || '',
+        error: live?.error || lastError || '',
+        ready: config.enabled && (config.mode === 'external' ? !!config.externalUrl : !!py)
+      }
+    })().finally(() => { statusInflight = null })
+    return statusInflight
   }
 
   async function close() {

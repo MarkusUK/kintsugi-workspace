@@ -280,36 +280,54 @@
     }
   }
 
+  const MAX_CAPTURE_SAMPLES = TARGET_RATE * 300 // 5 min cap
+  let startingMic = false
+
   async function startWhisperRecording(textarea) {
+    if (startingMic || listening) return false
+    startingMic = true
     targetTextarea = textarea
     baseText = textarea ? textarea.value : ''
     finalTranscript = ''
     interimTranscript = ''
     activeMode = 'whisper'
+    const sessionId = ++whisperSessionId
     const AudioContextCtor = window.AudioContext || window.webkitAudioContext
     if (!navigator.mediaDevices?.getUserMedia || !AudioContextCtor) {
+      startingMic = false
       setStatus('Microphone recording is unavailable in this browser.', 'warn')
       return false
     }
+    let stream = null
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
       })
     } catch {
+      startingMic = false
       setStatus('Microphone access blocked — allow mic permission to record.', 'warn')
       toast('Allow microphone access to use Local Whisper.')
       return false
     }
-
+    if (sessionId !== whisperSessionId) {
+      stream.getTracks().forEach(t => { try { t.stop() } catch {} })
+      startingMic = false
+      return false
+    }
+    mediaStream = stream
     pcmChunks = []
     pcmTotalSamples = 0
     lastPreviewSamples = 0
     previewInflight = false
-    const sessionId = ++whisperSessionId
 
     try {
       audioCtx = new AudioContextCtor()
       if (audioCtx.state === 'suspended') await audioCtx.resume()
+      if (sessionId !== whisperSessionId) {
+        cleanupAudioGraph()
+        startingMic = false
+        return false
+      }
       audioSource = audioCtx.createMediaStreamSource(mediaStream)
       audioProcessor = audioCtx.createScriptProcessor(4096, 1, 1)
       audioMute = audioCtx.createGain()
@@ -317,6 +335,11 @@
       const inputRate = audioCtx.sampleRate || 48000
       audioProcessor.onaudioprocess = event => {
         if (!listening || sessionId !== whisperSessionId) return
+        if (pcmTotalSamples >= MAX_CAPTURE_SAMPLES) {
+          stopWhisperRecording(false, false)
+          toast('Voice recording reached the 5-minute limit.')
+          return
+        }
         const input = event.inputBuffer.getChannelData(0)
         const down = downsampleTo16k(input, inputRate)
         pcmChunks.push(down)
@@ -327,18 +350,20 @@
       audioMute.connect(audioCtx.destination)
     } catch (err) {
       cleanupAudioGraph()
+      startingMic = false
       setStatus('Could not start audio capture: ' + (err.message || err), 'warn')
       updateUiState()
       return false
     }
 
+    startingMic = false
     listening = true
     recStartedAt = Date.now()
     const tick = () => {
       const sec = Math.floor((Date.now() - recStartedAt) / 1000)
       const mm = Math.floor(sec / 60)
       const ss = String(sec % 60).padStart(2, '0')
-      setStatus(`Listening (4090 Whisper) · ${mm}:${ss}`, 'live')
+      setStatus(`Listening (Local Whisper) · ${mm}:${ss}`, 'live')
     }
     tick()
     recTimer = setInterval(tick, 500)
@@ -437,11 +462,16 @@
     baseText = ''
     finalTranscript = ''
     interimTranscript = ''
-    // Reset both continuous Browser Speech offset AND live Whisper PCM buffer so cleared text NEVER returns!
+    // Reset both continuous Browser Speech offset AND live Whisper PCM buffer + invalidate any in-flight preview!
     resultStartIndex = lastResultCount
     pcmChunks = []
     pcmTotalSamples = 0
     lastPreviewSamples = 0
+    if (listening && activeMode === 'whisper') {
+      const nextSession = ++whisperSessionId
+      clearInterval(previewTimer)
+      previewTimer = setInterval(() => { runWhisperLivePreview(nextSession) }, 1600)
+    }
   }
 
   function startBrowserRecognition(textarea) {
@@ -571,6 +601,10 @@
       toast('Choose a PNG, JPEG, WebP, or GIF image.')
       return null
     }
+    if (file.size > 15 * 1024 * 1024) {
+      toast('Image is too large (max 15 MB).')
+      return null
+    }
     let result
     if (window.__KIN_REMOTE__) {
       result = await kin.uploadImage({ blob: file, mimeType: file.type, filename: file.name || 'screenshot.png' })
@@ -672,7 +706,7 @@
         <input type="file" id="voiceFileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
         <select id="voiceEngineSelect" class="voiceEngineSelect" aria-label="Voice engine" title="Voice recognition engine">
           <option value="auto">Auto engine</option>
-          <option value="whisper">4090 Whisper</option>
+          <option value="whisper">Local Whisper</option>
           <option value="browser">Browser speech</option>
         </select>
         <label class="voiceAutoLabel"><input type="checkbox" id="voiceAutoSend" ${autoSend ? 'checked' : ''}> Auto-send</label>
@@ -787,6 +821,7 @@
   }
 
   function closeDock() {
+    whisperSessionId++
     if (listening) stopListening(false, true)
     if (dock) dock.hidden = true
     if (team && page === 'workspace') focusPane(team.active)
@@ -844,6 +879,7 @@
     pickImageForActivePane,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {
+      whisperSessionId++
       if (listening) stopListening(false, true)
       if (dock) dock.hidden = true
     }

@@ -8,6 +8,8 @@
   let loadingStatus = false
   let loadingDiff = false
   let errorText = ''
+  let statusReqId = 0
+  let diffReqId = 0
 
   function ensureDrawer() {
     if (!backdrop || !backdrop.isConnected) {
@@ -134,31 +136,42 @@
 
   async function selectFile(file) {
     if (!team || !kin.gitDiff) return
+    const reqId = ++diffReqId
+    const wsId = team.id
     selectedFile = file
     diffData = null
     loadingDiff = true
     errorText = ''
     paint()
     try {
-      diffData = await kin.gitDiff(team.id, file.path, {
+      const res = await kin.gitDiff(wsId, file.path, {
         staged: file.staged && !file.unstaged,
         untracked: !!file.untracked
       })
+      if (reqId !== diffReqId || team?.id !== wsId) return
+      diffData = res
     } catch (err) {
+      if (reqId !== diffReqId || team?.id !== wsId) return
       errorText = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')
     } finally {
-      loadingDiff = false
-      paint()
+      if (reqId === diffReqId) {
+        loadingDiff = false
+        paint()
+      }
     }
   }
 
   async function refresh() {
     if (!team || team.kind === 'terminal' || !kin.gitStatus) return
+    const reqId = ++statusReqId
+    const wsId = team.id
     loadingStatus = true
     errorText = ''
     paint()
     try {
-      statusData = await kin.gitStatus(team.id)
+      const res = await kin.gitStatus(wsId)
+      if (reqId !== statusReqId || team?.id !== wsId) return
+      statusData = res
       const stillThere = selectedFile && statusData.files.find(f => f.path === selectedFile.path)
       selectedFile = stillThere || statusData.files[0] || null
       diffData = null
@@ -166,6 +179,7 @@
       paint()
       if (selectedFile) await selectFile(selectedFile)
     } catch (err) {
+      if (reqId !== statusReqId || team?.id !== wsId) return
       loadingStatus = false
       errorText = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '')
       paint()
@@ -184,6 +198,8 @@
   }
 
   function close() {
+    statusReqId++
+    diffReqId++
     if (drawer) drawer.hidden = true
     if (backdrop) backdrop.hidden = true
   }
@@ -194,7 +210,7 @@
   }
 
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && drawer && !drawer.hidden) {
+    if (event.key === 'Escape' && drawer && !drawer.hidden && !modal?.open && !$('#confirmDialog')?.open) {
       event.preventDefault()
       event.stopPropagation()
       close()

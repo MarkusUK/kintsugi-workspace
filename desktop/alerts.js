@@ -256,9 +256,10 @@
     menu.style.maxHeight = Math.min(440, Math.max(below, rect.top) - 12) + 'px'
     menu.showPopover({ source: anchor })
     const left = Math.max(6, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 6))
-    const top = menu.offsetHeight + 6 <= below ? rect.bottom + 4 : Math.max(6, rect.top - menu.offsetHeight - 4)
+    const top = Math.max(6, menu.offsetHeight + 6 <= below ? rect.bottom + 4 : rect.top - menu.offsetHeight - 4)
     menu.style.left = left + 'px'
     menu.style.top = top + 'px'
+    menu.querySelector('button, input')?.focus({ preventScroll: true })
   }
 
   document.addEventListener('pointerdown', event => {
@@ -266,14 +267,15 @@
       closeMenu()
     }
   }, true)
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.matches(':popover-open')) {
       event.preventDefault()
+      event.stopPropagation()
       const a = alertAnchor
       closeMenu()
       a?.focus()
     }
-  })
+  }, true)
   window.addEventListener('resize', closeMenu)
 
   kin.onAlert?.(handleAlert)

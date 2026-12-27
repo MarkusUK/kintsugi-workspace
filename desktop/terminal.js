@@ -390,6 +390,7 @@ function installTerminal(workspace,i,box){
     const term=new Terminal({
       fontFamily:'"Cascadia Mono", "Symbols Nerd Font Mono", "MesloLGS NF", "CaskaydiaCove Nerd Font Mono", "JetBrainsMono Nerd Font Mono", Consolas, monospace',fontSize:14,lineHeight:1.12,scrollback:10000,
       cursorBlink:true,
+      windowsPty:{backend:'conpty',buildNumber:22621},
       linkHandler:{
         hover(_event,uri){hoveredLink=uri},
         leave(){hoveredLink=''},

@@ -104,7 +104,7 @@
       ${w.installing || w.installLog ? `<pre class="whisperLog">${h(w.installLog || 'Installing…')}</pre>` : ''}
 
       <details class="logDetails remoteGuide"${!w.installed ? ' open' : ''}>
-        <summary>Local 4090 Whisper Setup Notes</summary>
+        <summary>Local GPU Whisper Setup Notes</summary>
         <ul class="remoteGuideSteps">
           <li><strong>One-click install:</strong> Requires Python 3.10+ on your PC (from <code>python.org</code> with <em>Add python.exe to PATH</em> ticked). Clicking <strong>Install Local Whisper</strong> creates an isolated venv in <code>${h(w.venvDir)}</code> and installs <code>faster-whisper</code> + NVIDIA CUDA 12 libraries (no separate CUDA Toolkit install needed).</li>
           <li><strong>First transcription:</strong> Downloads <code>${h(w.model)}</code> (~1.6 GB for <code>large-v3-turbo</code>) once to your local Hugging Face cache; after that, every dictation runs locally in ~0.3s.</li>
@@ -461,18 +461,27 @@
     if (page === 'settings') refreshWhisperState()
   })
 
-  window.renderRemoteSettingsSection = function () {
+  window.renderRemoteAccessPanel = function () {
     setTimeout(() => {
       if (document.getElementById('remoteAccessPanel')) {
         if (remoteState) paintRemotePanel()
         refreshRemoteState()
       }
+    }, 0)
+    return '<section class="panel settingsCard remotePanel" id="remoteAccessPanel"><h2>Remote Access (Phone &amp; Laptop)</h2><p class="muted">Loading Remote Access status…</p></section>'
+  }
+
+  window.renderWhisperPanel = function () {
+    setTimeout(() => {
       if (document.getElementById('whisperAccessPanel')) {
         if (whisperState) paintWhisperPanel()
         refreshWhisperState()
       }
     }, 0)
-    return '<section class="panel remotePanel" id="remoteAccessPanel"><h2>Remote Access (Phone &amp; Laptop)</h2><p class="muted">Loading Remote Access status…</p></section>' +
-      '<section class="panel remotePanel" id="whisperAccessPanel"><h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">Loading local Whisper status…</p></section>'
+    return '<section class="panel settingsCard remotePanel" id="whisperAccessPanel"><h2>Voice to Terminal (Local GPU Whisper)</h2><p class="muted">Loading local Whisper status…</p></section>'
+  }
+
+  window.renderRemoteSettingsSection = function () {
+    return window.renderRemoteAccessPanel() + window.renderWhisperPanel()
   }
 })()

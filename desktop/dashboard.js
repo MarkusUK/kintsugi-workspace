@@ -19,7 +19,7 @@ const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
 let logRepos=[], appVersion=''
 let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
 let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
-let showEmpty=true, showAllProjects=false, repoQuery='', repoFilter='all', toastTimer, syncTimer, fingerprint=''
+let showEmpty=true, showAllProjects=false, repoQuery='', repoFilter='all', settingsTab='', toastTimer, syncTimer, fingerprint=''
 const PROJECT_LIMIT=5
 const openIds = new Set()
 const repo = () => data.repos.find(r=>keyOf(r)===selected)
@@ -451,43 +451,74 @@ function settings(){
   const s=data.settings
   const isRemote=!!window.__KIN_REMOTE__
   const remoteHost=window.kinRemote?.host
-  const rightPanel=isRemote
-    ? `<section class="panel settingsCard">
-        <div class="remoteHead"><div><h2>Remote session</h2><p class="muted">Connected to your PC over Kintsugi Remote.</p></div>
-        <span class="remoteStatusPill ok">${h(remoteHost?.label||'Remote PC')}</span></div>
-        <div class="settingsGroup">
-          <div class="settingsRow"><span>Host computer</span><strong>${h(remoteHost?.label||'Remote PC')}</strong></div>
-          <div class="settingsRow"><span>Remote accent</span><span class="popStatusTag accent">${h(remoteHost?.accent||'jade')}</span></div>
-          <div class="settingsRow"><span>Kintsugi Log</span><span id="logStatus">${h(logStatus())}</span></div>
-        </div>
-        <details class="logDetails"><summary>Technical details</summary>
-        <p>Manage Tailscale, paired devices, Remote themes, Windows tray, and Local Whisper directly in Settings on your PC desktop.</p>
-        <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
-        <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}<button type="button" class="dangerBtn" data-action="remoteLogout">Sign out of this device</button></div>
-      </section>`
-    : `<section class="panel windows settingsCard"><h2>Windows</h2>
-      <label class="settingsCheck"><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
-      <p id="trayHint">${h(trayHint())}</p>
-      <label class="settingsCheck"><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
-      <p id="loginHint">${loginHint()}</p>
-      <label class="settingsCheck"><input type="checkbox" data-background="keepAwakeWhileRunning" ${background.keepAwakeWhileRunning!==false?'checked':''}> Keep PC awake while workspaces are running</label>
-      <p id="awakeHint">${h(awakeHint())}</p>
-      <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
-      <details class="logDetails"><summary>Technical details</summary>
-      <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
-      <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
-      <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}${btn('quit','Quit Kintsugi','danger')}</div>
-      <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section>`
+  const tabs=isRemote
+    ? [['remote','desk','Remote session'],['repos','folder','Repositories']]
+    : [
+        ['general','settings','General'],
+        ...(window.renderRemoteAccessPanel?[['remote','desk','Remote Access']]:[]),
+        ...(window.renderWhisperPanel?[['voice','mic','Voice & Whisper']]:[])
+      ]
+  const validTab=tabs.some(([id])=>id===settingsTab)?settingsTab:tabs[0][0]
+  settingsTab=validTab
 
-  return titleRow('Settings')+`<div class="settings"><section class="panel settingsCard"><h2>Repository discovery</h2>${s?`
+  const repoDiscoveryCard=`<section class="panel settingsCard"><h2>Repository discovery</h2>${s?`
     <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p>
-    <label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
+    <label>Scan folders · one per line<textarea name="scanDirs" rows="3">${h(s.scanDirs.join('\n'))}</textarea></label>
     ${data.scanStatus?.dirStatus?.length?`<div class="scanDirChips">${data.scanStatus.dirStatus.map(d=>`<span class="popStatusTag${d.exists?'':' warn'}">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</span>`).join('')}</div>`:''}
     <label>Scan depth<select name="scanDepth">${[1,2,3].map(n=>option(n,n,s.scanDepth)).join('')}</select></label>
     <label class="settingsCheck"><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
     <label class="settingsCheck"><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
-    <div class="settingsSubmitRow"><button class="cta">Save and rescan</button></div></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>
-    ${rightPanel}${window.renderRemoteSettingsSection ? window.renderRemoteSettingsSection() : ''}</div>`
+    <div class="settingsSubmitRow"><button class="cta">Save and rescan</button></div></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>`
+
+  const windowsCard=`<section class="panel windows settingsCard"><h2>Windows</h2>
+    <label class="settingsCheck"><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
+    <p id="trayHint">${h(trayHint())}</p>
+    <label class="settingsCheck"><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
+    <p id="loginHint">${loginHint()}</p>
+    <label class="settingsCheck"><input type="checkbox" data-background="keepAwakeWhileRunning" ${background.keepAwakeWhileRunning!==false?'checked':''}> Keep PC awake while workspaces are running</label>
+    <p id="awakeHint">${h(awakeHint())}</p>
+    <div class="settingsDivider"></div>
+    <h2>Kintsugi Log</h2>
+    <div class="settingsGroup">
+      <div class="settingsRow"><span>Status</span><strong id="logStatus">${h(logStatus())}</strong></div>
+      <div class="settingsRow"><span>Agent setup</span><span class="muted">Run <code>npm run setup</code> to verify CLI hooks</span></div>
+    </div>
+    <details class="logDetails"><summary>Technical details</summary>
+    <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
+    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
+    <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}${btn('quit','Quit Kintsugi','danger')}</div></section>`
+
+  const remoteSessionCard=`<section class="panel settingsCard">
+    <div class="remoteHead"><div><h2>Remote session</h2><p class="muted">Connected to your PC over Kintsugi Remote.</p></div>
+    <span class="remoteStatusPill ok">${h(remoteHost?.label||'Remote PC')}</span></div>
+    <div class="settingsGroup">
+      <div class="settingsRow"><span>Host computer</span><strong>${h(remoteHost?.label||'Remote PC')}</strong></div>
+      <div class="settingsRow"><span>Remote accent</span><span class="popStatusTag accent">${h(remoteHost?.accent||'jade')}</span></div>
+      <div class="settingsRow"><span>Kintsugi Log</span><span id="logStatus">${h(logStatus())}</span></div>
+    </div>
+    <details class="logDetails"><summary>Technical details</summary>
+    <p>Manage Tailscale, paired devices, Remote themes, Windows tray, and Local Whisper directly in Settings on your PC desktop.</p>
+    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
+    <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}<button type="button" class="dangerBtn" data-action="remoteLogout">Sign out of this device</button></div>
+  </section>`
+
+  let bodyHtml=''
+  if(isRemote){
+    bodyHtml=validTab==='repos'
+      ? `<div class="settingsSingle">${repoDiscoveryCard}</div>`
+      : `<div class="settingsSingle">${remoteSessionCard}</div>`
+  }else if(validTab==='remote'&&window.renderRemoteAccessPanel){
+    bodyHtml=`<div class="settingsSingle">${window.renderRemoteAccessPanel()}</div>`
+  }else if(validTab==='voice'&&window.renderWhisperPanel){
+    bodyHtml=`<div class="settingsSingle">${window.renderWhisperPanel()}</div>`
+  }else{
+    bodyHtml=`<div class="settings">${repoDiscoveryCard}${windowsCard}</div>`
+  }
+
+  return titleRow('Settings')+
+    `<div class="settingsTabs" role="tablist" aria-label="Settings sections">${tabs.map(([id,sym,name])=>
+      `<button type="button" role="tab" aria-selected="${id===validTab}" class="settingsTabBtn${id===validTab?' active':''}" data-action="settingsTab:${id}">${icon(sym)}<span>${h(name)}</span></button>`
+    ).join('')}</div>`+bodyHtml
 }
 function render(){
   if(page==='workspace')return sidebar()
@@ -557,6 +588,7 @@ async function action(value,button){
   if(type==='empty'){showEmpty=!showEmpty;return render()}
   if(type==='repoFilter'){repoFilter=arg||'all';return render()}
   if(type==='repoReset'){repoQuery='';repoFilter='all';showEmpty=true;return render()}
+  if(type==='settingsTab'){settingsTab=arg||'';return render()}
   if(type==='close')return modal.close()
   if(type==='toggle'){
     if(expanded){expanded=false;data.entries.forEach(item=>openIds.add(item.id))}

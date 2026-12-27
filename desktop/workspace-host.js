@@ -316,12 +316,23 @@ function createWorkspaceHost({
     if (!wasWorking) emitState('working', w.workspace)
   }
 
+  function spawnConpty(exe, args, options) {
+    const spawnFn = getPtySpawn()
+    if (process.platform === 'win32' && !spawnPty) {
+      try {
+        return spawnFn(exe, args, { ...options, useConpty: true, useConptyDll: true })
+      } catch {}
+    }
+    return spawnFn(exe, args, { ...options, useConpty: true })
+  }
+
   function createHeadlessMirror(cols = 100, rows = 24) {
     const headless = new HeadlessTerminal({
       cols,
       rows,
       scrollback: HEADLESS_SCROLLBACK,
-      allowProposedApi: true
+      allowProposedApi: true,
+      windowsPty: process.platform === 'win32' ? { backend: 'conpty', buildNumber: 22621 } : undefined
     })
     const serializer = new SerializeAddon()
     headless.loadAddon(serializer)
@@ -431,8 +442,8 @@ function createWorkspaceHost({
     let home = null
     try {
       const { args, env } = shellOptions(provider, process.env, connection?.key, resume)
-      ptyTerm = getPtySpawn()(shellExe, args, {
-        cwd: w.cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+      ptyTerm = spawnConpty(shellExe, args, {
+        cwd: w.cwd, env, name: 'xterm-256color', cols: 100, rows: 24
       })
       if (provider.command === 'claude') onClaudeStart()
       if (provider.command === 'codex') {
@@ -448,8 +459,8 @@ function createWorkspaceHost({
 
   function spawnQuickTerminal(w, id, shellDef, controllerId = 'desktop') {
     const { exe, args, env } = quickShellOptions(shellDef, process.env)
-    const ptyTerm = getPtySpawn()(exe, args, {
-      cwd: w.cwd, env, name: 'xterm-256color', cols: 100, rows: 24, useConpty: true
+    const ptyTerm = spawnConpty(exe, args, {
+      cwd: w.cwd, env, name: 'xterm-256color', cols: 100, rows: 24
     })
     w.providers[id] = w.shellName
     attachPtyHandlers(w, id, ptyTerm, w.cwd, { provider: shellDef.kind, controllerId })

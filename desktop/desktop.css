@@ -91,7 +91,8 @@ main .hero{margin:-12px calc(-1 * var(--g)) 0;height:clamp(170px,15.5vw,310px);p
 .metrics button .ico:first-child{color:var(--accent)}
 .metrics b{grid-column:1/3;font:34px var(--serif);color:var(--text)}
 .metrics button:hover,.hint:hover{border-color:var(--accent)}
-.dashLower{margin-top:20px;align-items:start}
+.dashLower{margin-top:14px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;align-items:start}
+@media(max-width:1020px){.dashLower{grid-template-columns:minmax(0,1fr)}}
 .dashSide{display:flex;flex-direction:column;gap:16px;min-width:0}
 .dashCard{
   padding:16px 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);
@@ -107,7 +108,7 @@ main .hero{margin:-12px calc(-1 * var(--g)) 0;height:clamp(170px,15.5vw,310px);p
 .dashCard .hint strong{margin-bottom:4px}
 .dashCard .hint .repoStatus{margin-bottom:4px}
 .entryLink{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:13px}
-.entryLink strong,.entryLink .muted,.registry button span,.hint strong{display:block}
+.entryLink strong,.entryLink .muted,.hint strong{display:block}
 .entryLink .muted,.registry .muted{margin-top:4px;font-size:13px;overflow-wrap:anywhere}
 .entryLink .ico,.entryLink time{color:var(--muted)}
 .badge .ico{color:var(--role)}
@@ -175,14 +176,28 @@ pre{white-space:pre-wrap}
 }
 .boardNotice .scope{margin:0}
 .boardNotice p{margin:0}
-.settingsCard{padding:22px 24px!important}
-.settingsCard h2{font-size:23px;margin:0 0 10px}
-.settingsCard h2:not(:first-child){margin-top:24px}
-.settingsCard p{font-size:13.5px;margin:0 0 12px}
-.settingsCard form>label{margin:0 0 12px}
-.settingsCheck{display:flex!important;align-items:center;gap:9px;font-weight:600;margin:14px 0 4px!important;cursor:pointer}
-.scanDirChips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px}
-.settingsSubmitRow{margin-top:16px}
+.settingsTabs{
+  display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;
+  margin:0 0 18px;padding:4px;border-radius:11px;
+  border:1px solid var(--line);background:var(--panel)
+}
+.settingsTabBtn{
+  min-height:34px;padding:6px 14px;gap:8px;border-radius:8px;
+  font-size:13.5px;font-weight:600;color:var(--muted);background:transparent
+}
+.settingsTabBtn .ico{width:15px;height:15px}
+.settingsTabBtn:hover{color:var(--text);background:color-mix(in srgb,var(--chip) 55%,transparent)}
+.settingsTabBtn.active{color:var(--accent);background:var(--chip);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,var(--line))}
+.settingsSingle{max-width:980px}
+.settingsDivider{height:1px;background:var(--line);margin:18px 0}
+.settingsCard{padding:20px 22px!important}
+.settingsCard h2{font-size:21px;margin:0 0 8px}
+.settingsCard h2:not(:first-child){margin-top:20px}
+.settingsCard p{font-size:13.5px;margin:0 0 10px}
+.settingsCard form>label{margin:0 0 10px}
+.settingsCheck{display:flex!important;align-items:center;gap:9px;font-weight:600;margin:10px 0 3px!important;cursor:pointer}
+.scanDirChips{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 12px}
+.settingsSubmitRow{margin-top:14px}
 .settingsGroup{
   display:flex;flex-direction:column;margin:12px 0 16px;
   border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden
@@ -238,11 +253,11 @@ pre{white-space:pre-wrap}
   background:transparent!important
 }
 .repoCardMain:hover strong{color:var(--accent)}
-.repoCardIcon{
+.registry .repoCardIcon,.repoCardIcon{
   width:36px;height:36px;border-radius:9px;flex:none;display:grid;place-items:center;
   background:var(--chip);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line))
 }
-.repoCardIcon .ico{width:17px;height:17px}
+.repoCardIcon .ico{width:17px;height:17px;display:block}
 .repoCardTitle{display:flex;flex-direction:column;gap:3px;min-width:0}
 .repoCardTitle strong{
   font-size:15px;line-height:1.25;color:var(--text);
@@ -694,22 +709,22 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .remoteStatusPill.ok{border-color:#3a6649;background:#19291f;color:#9ae4b1}
 .remoteStatusPill.warn{border-color:#74453a;background:#311e1b;color:#f1a68d}
 .remoteStatusPill.info{border-color:#6a5738;background:#262016;color:var(--accent)}
-.remoteControlsRow{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:#151412;margin-bottom:16px}
+.remoteControlsRow{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:13px 15px;border-radius:10px;border:1px solid var(--line);background:var(--bg);margin-bottom:14px}
 .remoteToggleLabel{display:inline-flex;align-items:center;gap:10px;margin:0;font-weight:600;cursor:pointer}
 .remotePortForm{display:inline-flex!important;align-items:center;gap:8px;margin:0!important}
 .remotePortForm label{display:inline-flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:13px}
 .remotePortForm input[type=number]{width:92px;padding:6px 9px}
-.remoteTailscaleBox{padding:14px 16px;border-radius:10px;border:1px solid #483d2c;background:#181613;margin-bottom:14px}
+.remoteTailscaleBox{padding:13px 15px;border-radius:10px;border:1px solid var(--line);background:var(--bg);margin-bottom:14px}
 .remoteTailscaleBox .scope{margin:0 0 10px}
 .remoteCmdRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);padding-top:8px;border-top:1px solid var(--line)}
-.remoteCmdRow code{background:#10100f;padding:4px 8px;border-radius:6px;border:1px solid var(--line)}
-.remoteGuide{margin:12px 0 18px;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:#151412}
+.remoteCmdRow code{background:var(--panel);padding:4px 8px;border-radius:6px;border:1px solid var(--line)}
+.remoteGuide{margin:12px 0 16px;padding:12px 15px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
 .remoteGuideSteps{margin:12px 0 4px;padding-left:20px;line-height:1.7;color:var(--text)}
 .remoteGuideSteps li{margin-bottom:6px}
 .remoteGuideSteps ul{margin:4px 0 0;padding-left:20px;color:var(--muted)}
 .remoteDevicesSection h3{margin:0;font-size:16px}
 .remoteDeviceList{display:grid;gap:8px;margin-top:8px}
-.remoteDeviceRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:9px;border:1px solid var(--line);background:#151412}
+.remoteDeviceRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:9px;border:1px solid var(--line);background:var(--bg)}
 .pairModalWrap{display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px 0}
 .pairQrBox{padding:14px;border-radius:14px;background:#141311;border:1px solid #594930}
 .pairQrBox svg{display:block;width:220px;height:220px}

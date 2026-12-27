@@ -263,7 +263,7 @@ function createWorkspaceHost({
       case 'send_message': {
         const to = args.to - 1
         const m = postMessageToSession(w, id, to, args.message, args.replyTo)
-        emitter.emit('toast', m.sender + ' → ' + m.recipient + ' · Kin inbox')
+        emitter.emit('toast', m.sender + ' → ' + m.recipient + ' · Kinbox')
         emitter.emit('agent:alert', {
           kind: 'inbox',
           workspace: w.workspace,
@@ -750,7 +750,7 @@ function createWorkspaceHost({
     const stamp = new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
     const preview = m.body.slice(0, INBOX_PREVIEW_LIMIT).replace(/\s+/g, ' ').trim()
     const prompt = hasTools(w, sessionId)
-      ? `Check your Kin inbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
+      ? `Check your Kinbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
       : `Message #${m.id} from ${m.sender} (${stamp}): ${preview}`
     m.prompted = true
     m.read = true

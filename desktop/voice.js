@@ -565,23 +565,29 @@
     return startBrowserRecognition(textarea)
   }
 
-  async function uploadImageFile(file, textarea) {
-    if (!file || !kin.uploadImage) return
+  async function uploadImageBytes(file) {
+    if (!file || !kin.uploadImage) return null
     if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type || '')) {
       toast('Choose a PNG, JPEG, WebP, or GIF image.')
-      return
+      return null
     }
+    let result
+    if (window.__KIN_REMOTE__) {
+      result = await kin.uploadImage({ blob: file, mimeType: file.type, filename: file.name || 'screenshot.png' })
+    } else {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      result = await kin.uploadImage({ bytes, mimeType: file.type, filename: file.name || 'screenshot.png' })
+    }
+    return result?.path || null
+  }
+
+  async function uploadImageFile(file, textarea) {
+    if (!file || !kin.uploadImage) return
     setStatus('Uploading image to PC…', 'info')
     try {
-      let result
-      if (window.__KIN_REMOTE__) {
-        result = await kin.uploadImage({ blob: file, mimeType: file.type, filename: file.name || 'screenshot.png' })
-      } else {
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        result = await kin.uploadImage({ bytes, mimeType: file.type, filename: file.name || 'screenshot.png' })
-      }
-      const savedPath = result?.path
-      if (savedPath && textarea) {
+      const savedPath = await uploadImageBytes(file)
+      if (!savedPath) return
+      if (textarea) {
         const token = /\s/.test(savedPath) ? `"${savedPath}"` : savedPath
         textarea.value = joinText(textarea.value, token)
         if (textarea === targetTextarea) baseText = textarea.value
@@ -594,6 +600,52 @@
       setStatus('Upload error: ' + (err.message || err), 'warn')
       toast(err.message || 'Image upload failed.')
     }
+  }
+
+  async function uploadImageToTerminal(file, workspaceObj = null, paneId = null) {
+    const w = workspaceObj || (typeof team !== 'undefined' ? team : null)
+    const id = Number.isInteger(paneId) ? paneId : w?.slots?.[w.active]
+    if (!w || id == null || !w.alive?.[id]) {
+      toast('Open a running terminal pane first.')
+      return false
+    }
+    toast('Uploading image to PC…')
+    try {
+      const savedPath = await uploadImageBytes(file)
+      if (!savedPath) return false
+      const token = (/\s/.test(savedPath) ? `"${savedPath}"` : savedPath) + ' '
+      const sent = kin.input(w.id, id, token)
+      if (sent && typeof sent.catch === 'function') sent.catch(err => toast(err.message || 'Could not send image path.'))
+      const slot = w.slots.indexOf(id)
+      if (slot !== -1 && typeof focusPane === 'function') focusPane(slot)
+      toast(`Attached image to ${sessionName(w, id)}`)
+      return true
+    } catch (err) {
+      toast(err.message || 'Image upload failed.')
+      return false
+    }
+  }
+
+  let globalFileInput = null
+  function pickImageForActivePane() {
+    if (!team || team.slots[team.active] == null) {
+      toast('Open a running terminal pane first.')
+      return
+    }
+    if (!globalFileInput) {
+      globalFileInput = document.createElement('input')
+      globalFileInput.type = 'file'
+      globalFileInput.id = 'globalImageInput'
+      globalFileInput.accept = 'image/png,image/jpeg,image/webp,image/gif'
+      globalFileInput.hidden = true
+      document.body.append(globalFileInput)
+      globalFileInput.onchange = () => {
+        const file = globalFileInput.files?.[0]
+        globalFileInput.value = ''
+        if (file) uploadImageToTerminal(file)
+      }
+    }
+    globalFileInput.click()
   }
 
   function ensureDock() {
@@ -788,6 +840,8 @@
     },
     refreshStatus: refreshWhisperStatus,
     uploadImageFile,
+    uploadImageToTerminal,
+    pickImageForActivePane,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {
       if (listening) stopListening(false, true)

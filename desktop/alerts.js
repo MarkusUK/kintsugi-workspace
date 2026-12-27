@@ -114,7 +114,7 @@
     if (!alert || typeof alert !== 'object') return
     const isInbox = alert.kind === 'inbox'
     const title = isInbox
-      ? `Kin inbox · ${alert.session}`
+      ? `Kinbox · ${alert.session}`
       : `${alert.session} finished`
     const body = isInbox
       ? `${alert.sender} in ${alert.project}: ${alert.preview || 'New message'}`
@@ -152,7 +152,7 @@
         <button type="button" class="link alertsTestBtn" id="alertsTestChime">Test chime</button>
       </div>
       <div class="alertsPrefs">
-        <label><input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}> Alert when an agent finishes or receives mail</label>
+        <label><input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}> Alert when an agent finishes or receives Kinbox mail</label>
         <label><input type="checkbox" id="alertsSound" ${prefs.sound ? 'checked' : ''} ${prefs.enabled ? '' : 'disabled'}> Play gentle chime</label>
         <div class="alertsNotifRow">
           <label><input type="checkbox" id="alertsNotify" ${prefs.notify ? 'checked' : ''} ${prefs.enabled && notifPerm === 'granted' ? '' : 'disabled'}> Browser notifications</label>

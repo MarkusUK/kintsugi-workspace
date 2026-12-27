@@ -91,7 +91,7 @@ async function launch(path='',fullscreen=false){
     ${layouts.quad.panes.map((_,i)=>`<label class="paneChoice"><span></span><select required name="pane${i}">${commandOptions(choices[i])}</select></label>`).join('')}
     <label><input name="remember" type="checkbox" ${choices.length?'checked':''}> Remember layout, commands and environments for this folder</label>
     <label><input name="resume" type="checkbox" ${saved.resume?'checked':''}> Resume last session in this folder when available</label>
-    <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex, Claude and Antigravity to shared Memory and session inboxes via MCP</label>
+    <label><input name="connected" type="checkbox" ${saved.connected?'checked':''}> Connect Codex, Claude and Antigravity to shared Memory and Kinbox messaging via MCP</label>
     <label><input name="fullscreen" type="checkbox" ${fullscreen?'checked':''}> Full screen</label>
     <p class="muted">Choose a Codex home per pane to use different accounts. Shell default uses your PowerShell environment. Only open trusted folders.</p>
     <div class="row"><button class="cta">Start workspace</button>${button('powershell','Open PowerShell window','terminal')}</div></form>`)
@@ -121,7 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':tool('gitDiff','code','Git status & diff')+button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('attachImage','image','Attach screenshot or image to active pane (or paste / drag onto pane)')}${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':tool('gitDiff','code','Git status & diff')+button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',icon('power'),'tool danger stopWorkspaceBtn',isTerm?'Close terminal':'Stop workspace')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -423,6 +423,9 @@ function installTerminal(workspace,i,box){
     term.attachCustomKeyEventHandler(e=>{
       if((e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='v')||
           (e.shiftKey&&!e.ctrlKey&&e.key==='Insert')){
+        // On remote browsers, let Ctrl+V trigger the native paste event on box so clipboard images
+        // (screenshots) and text both work directly without sending ^V to the PC PTY.
+        if(window.__KIN_REMOTE__&&e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='v')return false
         // Keep Ctrl+V out of the PTY. Agent CLIs interpret ^V as a media request.
         e.preventDefault()
         if(e.type==='keydown'&&!e.repeat)kin.paste().then(text=>{
@@ -491,8 +494,44 @@ function installTerminal(workspace,i,box){
     box.addEventListener('paste',event=>{
       event.preventDefault()
       event.stopImmediatePropagation()
+      const items=[...(event.clipboardData?.items||[])]
+      const imgItem=items.find(it=>it.type&&it.type.startsWith('image/'))
+      if(imgItem){
+        const file=imgItem.getAsFile()
+        if(file)window.kinVoice?.uploadImageToTerminal?.(file,workspace,i)
+        return
+      }
       pasteText(event.clipboardData?.getData('text/plain'))
     },true)
+    let dragDepth=0
+    const hasFiles=dt=>Array.from(dt?.types||[]).includes('Files')
+    box.addEventListener('dragenter',event=>{
+      if(!hasFiles(event.dataTransfer))return
+      event.preventDefault()
+      dragDepth++
+      box.dataset.dropLabel=`Drop image to attach to ${sessionName(workspace,i)}`
+      box.classList.add('dropImageTarget')
+    })
+    box.addEventListener('dragover',event=>{
+      if(!hasFiles(event.dataTransfer))return
+      event.preventDefault()
+      event.dataTransfer.dropEffect='copy'
+    })
+    box.addEventListener('dragleave',event=>{
+      if(!hasFiles(event.dataTransfer))return
+      dragDepth=Math.max(0,dragDepth-1)
+      if(dragDepth===0)box.classList.remove('dropImageTarget')
+    })
+    box.addEventListener('drop',event=>{
+      dragDepth=0
+      box.classList.remove('dropImageTarget')
+      const files=[...(event.dataTransfer?.files||[])]
+      const img=files.find(f=>/^image\/(png|jpeg|jpg|webp|gif)$/i.test(f.type||''))
+      if(!img)return
+      event.preventDefault()
+      event.stopPropagation()
+      window.kinVoice?.uploadImageToTerminal?.(img,workspace,i)
+    })
     const observer=new ResizeObserver(()=>{
       if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)return
       if(!isMyController(workspace,i))return
@@ -601,8 +640,8 @@ function updateStrips(w){
       inboxBtn.classList.toggle('hasUnread',awaiting>0)
       inboxBtn.innerHTML=icon('mail')+(awaiting?`<span class="inboxCount">${awaiting}</span>`:'')
       inboxBtn.title=awaiting
-        ?`Inbox · ${name} · ${awaiting} message${awaiting===1?'':'s'} awaiting review`
-        :`Inbox · ${name} · ${incoming.length} message${incoming.length===1?'':'s'}`
+        ?`Kinbox · ${name} · ${awaiting} message${awaiting===1?'':'s'} awaiting review`
+        :`Kinbox · ${name} · ${incoming.length} message${incoming.length===1?'':'s'}`
       inboxBtn.setAttribute('aria-label',inboxBtn.title)
       inboxBtn.setAttribute('aria-expanded',String(slot===inboxSlot&&w===team))
     }
@@ -652,7 +691,7 @@ function paintInboxMenu(w,slot){
   const incoming=w.messages.filter(m=>m.to===id).slice().reverse()
   const awaiting=incoming.filter(m=>!m.agentRead).length
   const canPrompt=!!w.alive[id]&&isAgentSession(w,id)
-  inboxMenu.innerHTML=`<div class="inboxHead"><strong>${icon('mail')}<span>Inbox · ${h(sessionName(w,id))}</span></strong>`+
+  inboxMenu.innerHTML=`<div class="inboxHead"><strong>${icon('mail')}<span>Kinbox · ${h(sessionName(w,id))}</span></strong>`+
     `<span class="inboxSummary">${awaiting?awaiting+' awaiting':'All read'}</span></div>`+
     `<div class="inboxList">${incoming.map(m=>{
       const status=m.agentRead?['Read','read']:m.prompted?['Prompted','prompted']:['Awaiting','awaiting']
@@ -664,7 +703,7 @@ function paintInboxMenu(w,slot){
           ${btn('copyMsg:'+slot+','+m.id,'Copy','link')}
         </div>
       </article>`
-    }).join('')||'<p class="muted inboxEmpty">No inbox messages for this pane yet.</p>'}</div>`
+    }).join('')||'<p class="muted inboxEmpty">No Kinbox messages for this pane yet.</p>'}</div>`
 }
 function openInboxMenu(slot){
   if(inboxSlot===slot)return closeInboxMenu()
@@ -704,7 +743,7 @@ function promptInboxMessage(slot,msgId){
   const stamp=formatInboxStamp(m.time)
   const preview=m.body.slice(0,INBOX_PREVIEW_LIMIT).replace(/\s+/g,' ').trim()
   const prompt=hasTools(w,id)
-    ?`Check your Kin inbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
+    ?`Check your Kinbox using get_messages and review message #${m.id} from ${m.sender} (${stamp}).`
     :`Message #${m.id} from ${m.sender} (${stamp}): ${preview}`
   m.prompted=true
   m.read=true
@@ -1166,6 +1205,7 @@ async function terminalAction(type,arg,button){
     case 'zoomTo':return zoomTo(Number(arg))
     case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
     case 'fullscreen':return setFullscreen(!isFullscreen())
+    case 'attachImage':return window.kinVoice?.pickImageForActivePane?.()
     case 'voice':return window.kinVoice?.toggle?.()
     case 'alerts':return window.kinAlerts?.toggleMenu?.(button)
     case 'gitDiff':return window.kinGitDrawer?.toggle?.()

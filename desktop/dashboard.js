@@ -261,14 +261,14 @@ function dashboard(){
       `<div class="quickTermSplit">${button('quickTerminal:PowerShell','New terminal','terminal','quickTermCta')}${btn('quickTermMenu','▾','tool quickTermCaret','Choose terminal shell')}</div>`+
       button('addWorkspace','Open workspace','desk','cta'))+
     `<div class="metrics">${summaries.map(([name,n,s,a])=>btn(a,`${icon(s)}<span>${name}</span><b>${n}</b>${icon('arrow')}`)).join('')}</div>
-    <div class="lower"><section>${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
+    <div class="lower dashLower"><section class="dashCard">${titleRow('Recent activity',button('all','View log '+icon('right'),null,'link'))}
     ${recent.map(e=>btn('entry:'+data.entries.indexOf(e),`${badge(e.agent)}<span><strong>${h(e.title)}</strong><span class="muted">${h(e.repo)} · ${h(label(e.agent))} ${h(e.model)}</span></span><time>${day(e.timestamp)===today()?clock(e.timestamp):day(e.timestamp)}</time>${icon('next')}`,'entryLink')).join('')||emptyState()}</section>
-    <section>${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}
-    ${titleRow('Workspaces')}${teams.size?[...teams.values()].map(w=>{
+    <div class="dashSide"><section class="dashCard">${titleRow('Workspaces')}${teams.size?[...teams.values()].map(w=>{
       const count=w.alive.filter(Boolean).length
       const isTerm=w.kind==='terminal'
       const title=isTerm?w.shellName:projectName(w.cwd)
-      return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':''))
+      const working=isWorkspaceWorking(w)
+      return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span class="repoStatus${count?' running':''}${working?' working':''}">${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':' liveHint'))
     }).join(''):(()=>{
       let saved=[]
       try{
@@ -278,7 +278,8 @@ function dashboard(){
       }catch{}
       const reopen=saved.length?`<div class="reopenCard"><div class="reopenInfo"><strong>Reopen last workspace${saved.length===1?'':'s'} (${saved.length})</strong><span class="muted">${h(saved.map(s=>`${projectName(s.cwd)} (${s.providers.length})`).join(' · '))}</span></div><div class="row">${button('reopenLast','Reopen with resume','reset','cta')}${btn('clearLastSession','Dismiss','link')}</div></div>`:''
       return reopen+btn('page:workspace','Choose a project to start a workspace.','hint')
-    })()}</section></div>`
+    })()}</section>
+    <section class="dashCard">${titleRow('By agent')}${[...byAgent].sort((a,b)=>b[1]-a[1]).map(([a,n])=>btn('agent:'+encodeURIComponent(a),`${badge(a)}<span>${h(label(a))}</span><em>${n}</em>`,'agentRow')).join('')||'<p class="muted">No logged agents yet.</p>'}</section></div></div>`
 }
 function emptyState(){
   if(!online)return '<p class="empty">No cached entries. Check the Log service or retry.</p>'
@@ -292,11 +293,15 @@ function activity(){
   const tp=teamProject()
   const workspaceOption=!picker&&tp&&selected===keyOf(tp)?option(selected,tp.repoPath,selected):''
   return titleRow('Activity journal',button('new','Log entry','plus','cta'))+
-    `<div class="controls"><input type="search" placeholder="Search work, branches, files…" aria-label="Search activity" value="${h(query)}">
-    <select id="repo" aria-label="Repository">${option('','All repositories')}${workspaceOption}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
-    <select id="agent" aria-label="Agent">${option('','All agents')}${list.map(a=>option(a,label(a),agent)).join('')}</select></div>
-    <div class="row filters">${button('day','Today','clock',dayOnly?'current':'')}${button('pinned','Pinned','pin',pinned?'current':'')}${btn('expand',expanded?'Collapse all':'Expand all')}${btn('all','Clear filters','link')}<span id="matches"></span></div>
-    ${picker?`<div class="scope"><span>${h(picker.repoPath||picker.name)} · ${h(picker.branch)}</span>${picker.repoPath?button('launch:'+data.repos.indexOf(picker),'Open workspace','desk'):''}</div>`:''}
+    `<div class="pageToolbar activityToolbar">
+      <div class="controls activityControls">
+        <div class="repoSearchWrap">${icon('search')}<input type="search" placeholder="Search work, branches, files…" aria-label="Search activity" value="${h(query)}"></div>
+        <select id="repo" aria-label="Repository">${option('','All repositories')}${workspaceOption}${visibleRepos().map(r=>option(keyOf(r),r.name+(data.repos.some(o=>o!==r&&o.name===r.name)?' · '+r.repoPath:''),selected)).join('')}</select>
+        <select id="agent" aria-label="Agent">${option('','All agents')}${list.map(a=>option(a,label(a),agent)).join('')}</select>
+      </div>
+      <div class="row filters repoFilterPills">${button('day','Today','clock',dayOnly?'current':'')}${button('pinned','Pinned','pin',pinned?'current':'')}${btn('expand',expanded?'Collapse all':'Expand all','plain')}${btn('all','Clear filters','link')}<span id="matches" class="repoSummary"></span></div>
+    </div>
+    ${picker?`<div class="scope projectSummaryBar"><div class="repoMetaGroup"><span class="repoCardIcon">${icon('folder')}</span><span class="repoCardPath">${h(picker.repoPath||picker.name)}</span>${picker.branch?`<span class="repoBranchPill">${icon('branch')}<span>${h(picker.branch)}</span></span>`:''}</div>${picker.repoPath?button('launch:'+data.repos.indexOf(picker),'Open workspace','desk','plain repoOpenBtn'):''}</div>`:''}
     <div id="timeline"></div>`
 }
 function detail(e,index=data.entries.indexOf(e)){
@@ -443,26 +448,45 @@ async function changeBackground(input){
 }
 function settings(){
   const s=data.settings
-  return titleRow('Settings')+`<div class="settings"><section class="panel"><h2>Repository discovery</h2>${s?`
-    <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p><label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
-    ${data.scanStatus.dirStatus.map(d=>`<div class="muted">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</div>`).join('')}
+  const isRemote=!!window.__KIN_REMOTE__
+  const remoteHost=window.kinRemote?.host
+  const rightPanel=isRemote
+    ? `<section class="panel settingsCard">
+        <div class="remoteHead"><div><h2>Remote session</h2><p class="muted">Connected to your PC over Kintsugi Remote.</p></div>
+        <span class="remoteStatusPill ok">${h(remoteHost?.label||'Remote PC')}</span></div>
+        <div class="settingsGroup">
+          <div class="settingsRow"><span>Host computer</span><strong>${h(remoteHost?.label||'Remote PC')}</strong></div>
+          <div class="settingsRow"><span>Remote accent</span><span class="popStatusTag accent">${h(remoteHost?.accent||'jade')}</span></div>
+          <div class="settingsRow"><span>Kintsugi Log</span><span id="logStatus">${h(logStatus())}</span></div>
+        </div>
+        <details class="logDetails"><summary>Technical details</summary>
+        <p>Manage Tailscale, paired devices, Remote themes, Windows tray, and Local Whisper directly in Settings on your PC desktop.</p>
+        <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
+        <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}<button type="button" class="dangerBtn" data-action="remoteLogout">Sign out of this device</button></div>
+      </section>`
+    : `<section class="panel windows settingsCard"><h2>Windows</h2>
+      <label class="settingsCheck"><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
+      <p id="trayHint">${h(trayHint())}</p>
+      <label class="settingsCheck"><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
+      <p id="loginHint">${loginHint()}</p>
+      <label class="settingsCheck"><input type="checkbox" data-background="keepAwakeWhileRunning" ${background.keepAwakeWhileRunning!==false?'checked':''}> Keep PC awake while workspaces are running</label>
+      <p id="awakeHint">${h(awakeHint())}</p>
+      <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
+      <details class="logDetails"><summary>Technical details</summary>
+      <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
+      <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
+      <div class="row settingsFooterRow">${btn('refresh','Check connection','plain')}${btn('quit','Quit Kintsugi','danger')}</div>
+      <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section>`
+
+  return titleRow('Settings')+`<div class="settings"><section class="panel settingsCard"><h2>Repository discovery</h2>${s?`
+    <form id="settingsForm"><p>Choose parent folders here. Open workspace will list the projects inside them.</p>
+    <label>Scan folders · one per line<textarea name="scanDirs" rows="4">${h(s.scanDirs.join('\n'))}</textarea></label>
+    ${data.scanStatus.dirStatus.length?`<div class="scanDirChips">${data.scanStatus.dirStatus.map(d=>`<span class="popStatusTag${d.exists?'':' warn'}">${h(d.path)} · ${d.exists?d.foundCount+' found':'Unavailable'}</span>`).join('')}</div>`:''}
     <label>Scan depth<select name="scanDepth">${[1,2,3].map(n=>option(n,n,s.scanDepth)).join('')}</select></label>
-    <label><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
-    <label><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
-    <button class="cta">Save and rescan</button></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>
-    <section class="panel windows"><h2>Windows</h2>
-    <label><input type="checkbox" data-background="runInTray" ${background.runInTray?'checked':''}> Run in system tray</label>
-    <p id="trayHint">${h(trayHint())}</p>
-    <label><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
-    <p id="loginHint">${loginHint()}</p>
-    <label><input type="checkbox" data-background="keepAwakeWhileRunning" ${background.keepAwakeWhileRunning!==false?'checked':''}> Keep PC awake while workspaces are running</label>
-    <p id="awakeHint">${h(awakeHint())}</p>
-    <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
-    <details class="logDetails"><summary>Technical details</summary>
-    <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>
-    <code id="logAddress">${h(data.address)}</code><br><code id="logFolder">${h(data.dataDir)}</code></details>
-    <div class="row">${btn('refresh','Check connection','link')}${btn('quit','Quit Kintsugi','danger')}</div>
-    <h2>Agent setup</h2><p>Run <code>npm run setup</code> in the Workspace folder to check your installed logging commands and instructions.</p></section>${window.renderRemoteSettingsSection ? window.renderRemoteSettingsSection() : (window.__KIN_REMOTE__ ? '<section class="panel remotePanel"><h2>Remote Connection</h2><p class="muted">Connected to your PC over Kintsugi Remote. Manage pairing, ports, and Tailscale settings directly on your PC desktop.</p><div class="row"><button type="button" class="danger" data-action="remoteLogout">Sign out of this device</button></div></section>' : '')}</div>`
+    <label class="settingsCheck"><input type="checkbox" name="autoScan" ${s.autoScan?'checked':''}> Discover on startup and rescan</label>
+    <label class="settingsCheck"><input type="checkbox" name="onlyGitRepos" ${s.onlyGitRepos?'checked':''}> Git repositories only</label>
+    <div class="settingsSubmitRow"><button class="cta">Save and rescan</button></div></form>`:'<p>Connect to Log to configure discovery.</p>'}</section>
+    ${rightPanel}${window.renderRemoteSettingsSection ? window.renderRemoteSettingsSection() : ''}</div>`
 }
 function render(){
   if(page==='workspace')return sidebar()

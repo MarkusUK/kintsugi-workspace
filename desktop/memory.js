@@ -1,17 +1,40 @@
 'use strict'
 const noteTypes=['Decision','Working note','Convention','Open question']
+let memoFilter='all'
 function memory(){
-  const notes=items().sort((a,b)=>Number(b.pinned)-Number(a.pinned))
-  return titleRow('Memory',button('brief','Preview briefing','send')+button('newMemo','New note','plus','cta'))+
-    projectHeader('Private by default · shared notes are available through Kin MCP')+
-    `<div class="controls"><input type="search" id="findMemo" aria-label="Search notes" placeholder="Search notes, sources and authors…"></div>
-    <div class="memoGrid">${notes.map(n=>`<article class="slip" data-memo="${n.id}">
-      <div class="scope"><small>${h(n.type)}${n.shared?' · Shared with agents':''}</small>${button('pinMemo:'+n.id,n.pinned?'Unpin':'Pin','pin',n.pinned?'link':'plain')}</div>
-      <h3>${h(n.title)}</h3><p class="notice">${h(n.body)}</p>
-      <p class="muted">${h(n.author)} · ${day(n.updated)}${n.origin?' · '+h(n.origin):''}</p>
-      <div class="scope"><label><input type="checkbox" value="${n.id}" name="include"> Include in briefing</label>${btn('memo:'+n.id,'Edit','link')}</div>
+  const allNotes=items().sort((a,b)=>Number(b.pinned)-Number(a.pinned))
+  const sharedCount=allNotes.filter(n=>n.shared).length
+  const pinnedCount=allNotes.filter(n=>n.pinned).length
+  const notes=allNotes.filter(n=>{
+    if(memoFilter==='shared'&&!n.shared)return false
+    if(memoFilter==='pinned'&&!n.pinned)return false
+    return true
+  })
+  const searchHtml=`<div class="repoSearchWrap memoSearchWrap">${icon('search')}<input type="search" id="findMemo" aria-label="Search notes" placeholder="Search notes, sources and authors…"></div>`
+  return titleRow('Memory',button('brief','Preview briefing','send','plain')+button('newMemo','New note','plus','cta'))+
+    projectHeader('Private by default · shared notes sync via Kin MCP',searchHtml)+
+    (allNotes.length?`<div class="row repoFilterPills memoFilterRow">
+      ${btn('memoFilter:all',`All (${allNotes.length})`,'plain'+(memoFilter==='all'?' current':''))}
+      ${sharedCount?btn('memoFilter:shared',`Shared with agents (${sharedCount})`,'plain'+(memoFilter==='shared'?' current':'')):''}
+      ${pinnedCount?btn('memoFilter:pinned',`Pinned (${pinnedCount})`,'plain'+(memoFilter==='pinned'?' current':'')):''}
+    </div>`:'')+
+    `<div class="memoGrid">${notes.map(n=>`<article class="slip memoCard${n.pinned?' isPinned':''}${n.shared?' isShared':''}" data-memo="${n.id}">
+      <div class="memoCardHead">
+        <div class="repoMetaGroup">
+          <span class="popStatusTag">${h(n.type||'Note')}</span>
+          ${n.shared?'<span class="popStatusTag accent">Shared</span>':''}
+        </div>
+        ${button('pinMemo:'+n.id,n.pinned?'Unpin':'Pin','pin','plain memoPinBtn'+(n.pinned?' isPinned':''))}
+      </div>
+      <h3>${h(n.title)}</h3>
+      <p class="memoBody">${h(n.body)}</p>
+      <p class="memoMeta">${h(n.author)} · ${day(n.updated)}${n.origin?' · '+h(n.origin):''}</p>
+      <div class="memoFoot"><label class="memoIncludeLabel"><input type="checkbox" value="${n.id}" name="include"> Include in briefing</label>${btn('memo:'+n.id,'Edit','link')}</div>
       </article>`).join('')}</div>
-      <p class="empty" id="noNotes" ${notes.length?'hidden':''}>${notes.length?'No matching notes.':'Keep decisions and open questions here. Pinning a note only changes its position.'}</p>`
+      <div class="empty repoEmpty" id="noNotes" ${notes.length?'hidden':''}>
+        <p>${allNotes.length?'No matching notes.':'Keep project decisions, conventions, and open questions here. Shared notes are automatically readable by connected agents via Kin MCP.'}</p>
+        ${allNotes.length?'':button('newMemo','Create first note','plus','cta')}
+      </div>`
 }
 document.addEventListener('input',event=>{
   if(event.target.id!=='findMemo')return
@@ -46,6 +69,7 @@ function briefing(){
 features.memory={
   view:memory,
   actions:{...recordActions,newMemo:()=>memoForm(),memo:id=>memoForm(item(id)),brief:briefing,
+    memoFilter:v=>{memoFilter=v||'all';render()},
     pinMemo:id=>storeItem({pinned:!item(id).pinned},id)},
   forms:{memoForm:({record,title,body,type,author,origin,shared})=>{
     required(body)

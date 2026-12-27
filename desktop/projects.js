@@ -129,9 +129,9 @@ function projectChoices(){
   for(const r of [...data.repos,...[...teams.values()].map(teamProject),project].filter(Boolean))projects.set(projectKey(r),r)
   return projects
 }
-function projectHeader(info){
-  return `<div class="scope projectHeader"><select aria-label="Project" id="projectPicker" title="${h(project.repoPath||project.name)}">${[...projectChoices()].map(([key,r])=>
-    option(key,r.name+(r.repoPath?' · '+r.repoPath:''),projectKey(project))).join('')}</select><span class="muted">${info}</span></div>`
+function projectHeader(info,extra=''){
+  return `<div class="pageToolbar projectToolbar"><div class="projectPickerWrap">${icon('folder')}<select aria-label="Project" id="projectPicker" title="${h(project.repoPath||project.name)}">${[...projectChoices()].map(([key,r])=>
+    option(key,r.name+(r.repoPath?' · '+r.repoPath:''),projectKey(project))).join('')}</select></div>${extra}<span class="muted projectToolbarInfo">${info}</span></div>`
 }
 function items(kind=page){
   return records().filter(r=>r.scope===projectKey(project)&&r.kind===kind).sort((a,b)=>b.updated-a.updated)
@@ -177,23 +177,37 @@ function projectView(){
   const notes=items('memory').sort((a,b)=>Number(b.pinned)-Number(a.pinned))
   const workspace=workspaceFor(row.repoPath)
   const sessions=workspace?workspace.alive.filter(Boolean).length:0
-  const summaries=[['Open local tasks',items('board').filter(r=>r.stage!=='Done').length,'board'],
-    ['Notes',notes.length,'memory']]
-  return titleRow(h(row.name),button('projectLog','View log','log')+
-    (row.repoPath?button('powershell','Open PowerShell window','terminal'):'')+
+  const working=workspace&&isWorkspaceWorking(workspace)
+  const summaries=[
+    ['Logged entries',entries.length,'activity','projectLog'],
+    ['Open local tasks',items('board').filter(r=>r.stage!=='Done').length,'board','page:board'],
+    ['Notes',notes.length,'memory','page:memory']
+  ]
+  const isPinned=isProjectPinned(row)
+  return titleRow(h(row.name),
+    button('projectLog','View log','log','plain')+
+    (!window.__KIN_REMOTE__&&row.repoPath?button('powershell','Open PowerShell window','terminal','plain'):'')+
     (row.repoPath?button('openProject',workspace?'Return to workspace':'Open workspace','desk','cta'):''))+
-    '<div class="scope"><span class="muted">'+h(row.repoPath||'History only')+' · '+h(row.branch||'No recorded branch')+
-    ' · '+sessions+' session'+(sessions===1?'':'s')+' running</span><div class="row projectLinks">'+
-    button('pinProject:'+encodeURIComponent(keyOf(row)),isProjectPinned(row)?'Unpin project':'Pin project','pin','link')+
-    (row.repoPath?button('projectGithub','Open on GitHub','arrow','link'):'')+
-    (row.added?btn('forgetFolder','Remove shortcut','link'):'')+'</div></div>'+
-    '<div class="metrics pair">'+summaries.map(([name,n,id])=>btn('page:'+id,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+
-    '<div class="lower"><section>'+titleRow('Project activity',button('new','Log entry','plus'))+
+    `<div class="projectSummaryBar">
+      <div class="projectSummaryLeft">
+        <span class="repoCardIcon">${icon('folder')}</span>
+        <span class="repoCardPath" title="${h(row.repoPath||'History only')}">${h(row.repoPath||'History only')}</span>
+        ${row.branch?`<span class="repoBranchPill">${icon('branch')}<span>${h(row.branch)}</span></span>`:''}
+        ${workspace?`<span class="repoStatus${sessions?' running':''}${working?' working':''}">${sessions} session${sessions===1?'':'s'} running</span>`:'<span class="popStatusTag">Not open</span>'}
+      </div>
+      <div class="row projectLinks">
+        ${button('pinProject:'+encodeURIComponent(keyOf(row)),isPinned?'Unpin project':'Pin project','pin','plain repoOpenBtn'+(isPinned?' isPinned':''))}
+        ${row.repoPath?button('projectGithub','Open on GitHub','arrow','plain repoOpenBtn'):''}
+        ${row.added?btn('forgetFolder','Remove shortcut','link'):''}
+      </div>
+    </div>`+
+    '<div class="metrics">'+summaries.map(([name,n,id,act])=>btn(act,icon(pages[id][0])+'<span>'+name+'</span><b>'+n+'</b>'+icon('arrow'))).join('')+'</div>'+
+    '<div class="lower dashLower"><section class="dashCard">'+titleRow('Project activity',button('new','Log entry','plus','plain'))+
     (entries.slice(0,8).map(e=>btn('entry:'+data.entries.indexOf(e),badge(e.agent)+'<span><strong>'+h(e.title)+'</strong><span class="muted">'+h(label(e.agent))+
-      '</span></span><time>'+day(e.timestamp)+'</time>'+icon('next'),'entryLink')).join('')||'<p class="muted">No entries for this folder yet.</p>')+
-    '</section><section>'+titleRow('Project memory',btn('page:memory','All notes','link'))+
-    (notes.slice(0,3).map(n=>btn('projectNote:'+n.id,'<strong>'+h(n.title)+'</strong><span class="excerpt">'+h(n.body)+'</span>','hint')).join('')||
-      '<p class="muted">No notes for this project.</p>')+'</section></div>'
+      '</span></span><time>'+day(e.timestamp)+'</time>'+icon('next'),'entryLink')).join('')||'<p class="muted popEmpty">No entries for this folder yet.</p>')+
+    '</section><section class="dashCard">'+titleRow('Project memory',button('projectNewNote','Note','plus','plain')+btn('page:memory','All notes','link'))+
+    (notes.slice(0,4).map(n=>btn('projectNote:'+n.id,'<strong>'+h(n.title)+'</strong><span class="excerpt">'+h(n.body)+'</span>','hint')).join('')||
+      '<p class="muted popEmpty">No notes for this project yet.</p>')+'</section></div>'
 }
 features.project={
   view:projectView,forms:{},
@@ -202,6 +216,7 @@ features.project={
     projectGithub:()=>kin.projectGithub(project.repoPath),
     projectLog:()=>journal(selected),
     projectNote:id=>{navigate('memory');memoForm(item(id))},
+    projectNewNote:()=>{navigate('memory');memoForm()},
     forgetFolder:()=>{
       saveFolders(folderList().filter(path=>keyOf({repoPath:path})!==selected))
       selected=''

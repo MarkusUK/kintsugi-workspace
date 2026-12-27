@@ -12,6 +12,8 @@ const { createWorkspaceHost } = require('./workspace-host')
 const { createRemoteAuth } = require('./remote-auth')
 const { createRemoteServer } = require('./remote-server')
 const { createWhisperService } = require('./whisper-service')
+const { getGitStatus, getGitFileDiff } = require('./git-diff')
+const { saveImageAttachment } = require('./attachments')
 const { getTailscaleStatus, configureTailscaleServe, disableTailscaleServe } = require('./tailscale')
 const { randomUUID } = require('node:crypto')
 
@@ -473,6 +475,24 @@ handle('voice:transcribe', async ({ bytes, mimeType, prompt, language, preview =
     : typeof bytes === 'string' ? Buffer.from(bytes, 'base64')
     : Buffer.alloc(0)
   return whisper.transcribe(buf, { mimeType, prompt, language, preview: preview === true })
+})
+
+handle('git:status', async workspaceId => {
+  const w = host.getWorkspace(workspaceId)
+  if (!w || w.kind === 'terminal') throw Error('Open a repository workspace to inspect Git changes.')
+  return getGitStatus(w.cwd)
+})
+handle('git:diff', async (workspaceId, relPath, options = {}) => {
+  const w = host.getWorkspace(workspaceId)
+  if (!w || w.kind === 'terminal') throw Error('Open a repository workspace to inspect Git changes.')
+  return getGitFileDiff(w.cwd, relPath, options)
+})
+handle('attachment:upload', async ({ bytes, mimeType, filename } = {}) => {
+  const buf = Buffer.isBuffer(bytes) ? bytes
+    : bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : typeof bytes === 'string' ? Buffer.from(bytes, 'base64')
+    : Buffer.alloc(0)
+  return saveImageAttachment(buf, { mimeType, filename })
 })
 
 handle('background:change', (key, value) => {

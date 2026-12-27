@@ -185,6 +185,8 @@
         <div class="composerRow">
           <button type="button" class="composerToggleKeys${showQuickKeys ? ' active' : ''}" id="toggleQuickKeys" title="Toggle terminal keys" aria-label="Toggle terminal keys">⌘</button>
           <button type="button" class="composerVoiceBtn" id="mobileVoiceBtn" title="Voice input" aria-label="Voice input" aria-pressed="false">${icon('mic')}</button>
+          <button type="button" class="composerAttachBtn" id="mobileAttachBtn" title="Attach screenshot or photo" aria-label="Attach screenshot or photo">${icon('image')}</button>
+          <input type="file" id="mobileImageInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
           <textarea id="mobilePromptInput" rows="1" placeholder="Type or tap mic, then tap Send…" enterkeyhint="send"></textarea>
           <button type="button" class="cta composerSendBtn" id="mobilePromptSend">Send</button>
         </div>`
@@ -224,6 +226,10 @@
           window.kinVoice?.toggleForTextarea?.(inputEl)
           return
         }
+        if (event.target.closest('#mobileAttachBtn')) {
+          dock.querySelector('#mobileImageInput')?.click()
+          return
+        }
         if (event.target.closest('#mobilePromptSend')) {
           if (window.kinVoice?.listening && window.kinVoice.stopAndSend?.()) return
           sendMobilePrompt()
@@ -231,6 +237,14 @@
       })
 
       const input = dock.querySelector('#mobilePromptInput')
+      const mobileImg = dock.querySelector('#mobileImageInput')
+      if (mobileImg) {
+        mobileImg.onchange = () => {
+          const file = mobileImg.files?.[0]
+          mobileImg.value = ''
+          if (file) window.kinVoice?.uploadImageFile?.(file, input)
+        }
+      }
       const autoSize = () => {
         input.style.height = 'auto'
         input.style.height = Math.min(110, Math.max(40, input.scrollHeight)) + 'px'

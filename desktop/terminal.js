@@ -121,7 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':tool('gitDiff','code','Git status & diff')+button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',icon('power'),'tool danger stopWorkspaceBtn',isTerm?'Close terminal':'Stop workspace')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -300,6 +300,32 @@ function rebuildWorkspaceGrid(w){
   updateStrips(w)
   renderPaneQuickSwitch(w)
   w.slots.forEach(id=>{if(w.boxes[id]?.clientWidth)w.fits[id]?.fit()})
+}
+async function reopenLastWorkspaces(){
+  let saved=[]
+  try{
+    const raw=kinStore.get('kin.lastSession.v1')
+    const parsed=Array.isArray(raw)?raw:JSON.parse(raw||'[]')
+    if(Array.isArray(parsed))saved=parsed.filter(x=>x&&x.cwd&&Array.isArray(x.providers)&&x.providers.length)
+  }catch{}
+  if(!saved.length){toast('No previous workspaces to reopen.');return}
+  let opened=0, failed=0
+  for(const item of saved){
+    const validProviders=item.providers.filter(p=>commands.includes(p))
+    if(!validProviders.length){failed++;continue}
+    const layout=Object.hasOwn(layouts,item.layout)&&layouts[item.layout].panes.length===validProviders.length
+      ? item.layout
+      : (validProviders.length===1?'single':validProviders.length===2?'columns':validProviders.length===3?'trio':'quad')
+    const values={cwd:item.cwd,layout,connected:!!item.connected,resume:true,remember:false,fullscreen:false}
+    validProviders.forEach((p,i)=>{values['pane'+i]=p})
+    try{
+      await startTeam(values)
+      opened++
+    }catch{failed++}
+  }
+  if(opened&&failed)toast(`Reopened ${opened} workspace${opened===1?'':'s'} (${failed} unavailable)`)
+  else if(opened)toast(`Reopened ${opened} workspace${opened===1?'':'s'} with resume`)
+  else toast('Could not reopen previous workspaces — check folder paths.')
 }
 async function startTeam(values){
   if(starting)return
@@ -975,6 +1001,7 @@ function setFullscreen(value){
 function leaveWorkspace(){
   if(work.hidden)return
   window.kinVoice?.onLeaveWorkspace?.()
+  window.kinGitDrawer?.close?.()
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
@@ -1141,6 +1168,12 @@ async function terminalAction(type,arg,button){
     case 'fullscreen':return setFullscreen(!isFullscreen())
     case 'voice':return window.kinVoice?.toggle?.()
     case 'alerts':return window.kinAlerts?.toggleMenu?.(button)
+    case 'gitDiff':return window.kinGitDrawer?.toggle?.()
+    case 'clearLastSession':
+      kinStore.set('kin.lastSession.v1',null)
+      render()
+      return
+    case 'reopenLast':return reopenLastWorkspaces()
     case 'immersive':{
       const hidden=work.classList.toggle('immersive')
       work.classList.remove('peek')

@@ -6,6 +6,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { EventEmitter } = require('node:events')
 const http = require('node:http')
+const { execFileSync } = require('node:child_process')
 const WebSocket = require('ws')
 
 const { createStore } = require('../desktop/store')
@@ -13,6 +14,8 @@ const { createRemoteAuth } = require('../desktop/remote-auth')
 const { createWorkspaceHost } = require('../desktop/workspace-host')
 const { createRemoteServer } = require('../desktop/remote-server')
 const { createWhisperService } = require('../desktop/whisper-service')
+const { getGitStatus, getGitFileDiff } = require('../desktop/git-diff')
+const { saveImageAttachment, MAX_IMAGE_BYTES } = require('../desktop/attachments')
 const { detectServeForPort, getTailscaleStatus, configureTailscaleServe } = require('../desktop/tailscale')
 const { call: mcpCall } = require('../log/workspace')
 
@@ -420,4 +423,139 @@ test('workspace host emits agent:alert once when sustained work transitions to i
   assert.equal(alerts[0].kind, 'idle')
   assert.equal(alerts[0].project, 'project')
   assert.equal(alerts[0].session, 'claude · 1')
+})
+
+function initTempGitRepo(repoDir) {
+  fs.mkdirSync(repoDir, { recursive: true })
+  const git = args => execFileSync('git', args, { cwd: repoDir, stdio: 'pipe', windowsHide: true })
+  git(['init', '-b', 'main'])
+  git(['config', 'user.email', 'test@kintsugi.local'])
+  git(['config', 'user.name', 'Kintsugi Test'])
+  fs.writeFileSync(path.join(repoDir, 'app.js'), 'const mode = "old"\nconsole.log(mode)\n')
+  git(['add', 'app.js'])
+  git(['commit', '-m', 'init'])
+  fs.writeFileSync(path.join(repoDir, 'app.js'), 'const mode = "new"\nconsole.log(mode)\nconsole.log("extra")\n')
+  fs.writeFileSync(path.join(repoDir, 'notes.txt'), 'untracked note\nline 2\n')
+}
+
+test('git-diff reads status, diffs tracked and untracked files, and blocks traversal', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'repo')
+  initTempGitRepo(repoDir)
+
+  const status = await getGitStatus(repoDir)
+  assert.equal(status.branch, 'main')
+  assert.equal(status.files.length, 2)
+  const tracked = status.files.find(f => f.path === 'app.js')
+  const untracked = status.files.find(f => f.path === 'notes.txt')
+  assert.ok(tracked && tracked.added === 2 && tracked.removed === 1)
+  assert.ok(untracked && untracked.untracked === true)
+
+  const diffTracked = await getGitFileDiff(repoDir, 'app.js')
+  assert.match(diffTracked.diff, /-const mode = "old"/)
+  assert.match(diffTracked.diff, /\+const mode = "new"/)
+
+  const diffUntracked = await getGitFileDiff(repoDir, 'notes.txt', { untracked: true })
+  assert.match(diffUntracked.diff, /\+untracked note/)
+
+  await assert.rejects(() => getGitFileDiff(repoDir, '../outside.txt'), /inside the workspace repository/)
+})
+
+test('attachments saves valid images and validates MIME type and size', t => {
+  const dir = tempDir(t)
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
+  const saved = saveImageAttachment(pngHeader, { mimeType: 'image/png', filename: 'Bug Shot!.png', dataDir: dir })
+  assert.equal(saved.ok, true)
+  assert.ok(fs.existsSync(saved.path))
+  assert.equal(saved.size, pngHeader.length)
+  assert.match(saved.name, /Bug-Shot.*\.png$/)
+
+  assert.throws(() => saveImageAttachment(Buffer.alloc(0), { mimeType: 'image/png', dataDir: dir }), /Empty image/)
+  assert.throws(() => saveImageAttachment(pngHeader, { mimeType: 'application/pdf', dataDir: dir }), /Unsupported image type/)
+  assert.throws(() => saveImageAttachment(Buffer.alloc(MAX_IMAGE_BYTES + 1), { mimeType: 'image/png', dataDir: dir }), /too large/)
+})
+
+test('remote git endpoints, image upload, and last-session snapshot persist cleanly', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'repo')
+  initTempGitRepo(repoDir)
+
+  const prevDataDir = process.env.KINTSUGI_DATA_DIR
+  process.env.KINTSUGI_DATA_DIR = path.join(dir, 'data')
+  t.after(() => {
+    if (prevDataDir === undefined) delete process.env.KINTSUGI_DATA_DIR
+    else process.env.KINTSUGI_DATA_DIR = prevDataDir
+  })
+
+  const fakePty = createFakePtyFactory()
+  const store = createStore(path.join(dir, 'store.json'))
+  const auth = createRemoteAuth(path.join(dir, 'auth.json'))
+  const host = createWorkspaceHost({ store, spawnPty: fakePty.spawn })
+  const remote = createRemoteServer({
+    host,
+    store,
+    auth,
+    log: { snapshot: async () => ({ entries: [], repos: [], settings: {} }), change: async () => ({ ok: true }) },
+    github: { projectOrigin: async () => null, publicIssues: async () => ({ issues: [] }) },
+    appVersion: '0.1.2-test'
+  })
+  const { address: baseUrl } = await remote.start(0)
+  t.after(async () => {
+    host.stopAll()
+    await remote.stop()
+  })
+
+  const started = host.startWorkspace({ folder: repoDir, team: ['claude', 'codex'], connected: true, layout: 'columns' })
+  const snapBeforeStop = JSON.parse(store.get('kin.lastSession.v1') || '[]')
+  assert.equal(snapBeforeStop.length, 1)
+  assert.equal(snapBeforeStop[0].cwd, repoDir)
+  assert.deepEqual(snapBeforeStop[0].providers, ['claude', 'codex'])
+
+  // Unauthenticated requests are rejected with 401
+  assert.equal((await fetch(baseUrl + '/api/git/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401)
+  assert.equal((await fetch(baseUrl + '/api/git/diff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401)
+  assert.equal((await fetch(baseUrl + '/api/attachments/upload', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: Buffer.from('x') })).status, 401)
+
+  const pairing = auth.createPairing()
+  const pairRes = await fetch(baseUrl + '/api/remote/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: pairing.token, name: 'Test Phone' })
+  })
+  const cookieHeader = pairRes.headers.get('set-cookie').split(';')[0]
+
+  const statusRes = await fetch(baseUrl + '/api/git/status', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspace: started.workspace })
+  })
+  assert.equal(statusRes.status, 200)
+  const statusBody = await statusRes.json()
+  assert.equal(statusBody.branch, 'main')
+  assert.ok(statusBody.files.some(f => f.path === 'app.js'))
+
+  const diffRes = await fetch(baseUrl + '/api/git/diff', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspace: started.workspace, path: 'app.js' })
+  })
+  assert.equal(diffRes.status, 200)
+  const diffBody = await diffRes.json()
+  assert.match(diffBody.diff, /\+const mode = "new"/)
+
+  const uploadRes = await fetch(baseUrl + '/api/attachments/upload', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent('mobile-shot.png') },
+    body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+  })
+  assert.equal(uploadRes.status, 200)
+  const uploadBody = await uploadRes.json()
+  assert.equal(uploadBody.ok, true)
+  assert.ok(fs.existsSync(uploadBody.path))
+
+  // Last session snapshot survives stopping all workspaces (simulating PC reboot)
+  host.stopAll()
+  const snapAfterStop = JSON.parse(store.get('kin.lastSession.v1') || '[]')
+  assert.equal(snapAfterStop.length, 1)
+  assert.equal(snapAfterStop[0].layout, 'columns')
 })

@@ -442,6 +442,26 @@ if ('serviceWorker' in navigator) {
       return body
     },
     voiceChanged: listen('voice:changed'),
+    gitStatus: workspace => api('/api/git/status', 'POST', { workspace }),
+    gitDiff: (workspace, relPath, options = {}) => api('/api/git/diff', 'POST', { workspace, path: relPath, ...options }),
+    uploadImage: async ({ blob, mimeType, filename = 'screenshot.png' }) => {
+      const res = await fetch('/api/attachments/upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': mimeType || blob?.type || 'image/png',
+          'X-File-Name': encodeURIComponent(filename)
+        },
+        body: blob
+      })
+      if (res.status === 401) {
+        location.replace('/')
+        throw Error('Session expired. Pair this device again.')
+      }
+      const body = await res.json().catch(() => null)
+      if (!res.ok) throw Error(body?.error || `Image upload failed (${res.status})`)
+      return body
+    },
     onToast: listen('app:toast'),
     onAlert: listen('agent:alert'),
     onRequest: () => {},

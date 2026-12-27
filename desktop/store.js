@@ -7,6 +7,7 @@ const FIXED_KEYS = new Set([
   'kin.projects.v1',
   'kin.folders.v1',
   'kin.pinnedProjects.v1',
+  'kin.lastSession.v1',
   'lastFolder'
 ])
 

@@ -570,3 +570,79 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .alertRow strong{display:block;font-size:13px;color:var(--text)}
 .alertSub{display:block;font-size:11.5px;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:400;margin-top:2px}
 .alertRow time{font-size:11px;color:var(--muted);flex:none}
+
+/* Voice attach image button, Reopen last workspaces card, and Git Diff slide-over drawer */
+.voiceAttachBtn{width:36px;min-height:36px;padding:6px;border:1px solid var(--line);background:#201e1b;color:var(--accent)}
+.voiceAttachBtn .ico{width:17px;height:17px}
+.reopenCard{
+  padding:15px 16px;margin-bottom:10px;border-radius:11px;
+  border:1px solid var(--accent);background:linear-gradient(180deg,var(--chip),var(--panel));
+  display:flex;flex-direction:column;gap:11px
+}
+.reopenInfo strong{display:block;color:var(--text);font-size:14px;margin-bottom:3px}
+.reopenInfo .muted{font-size:12.5px;overflow-wrap:anywhere}
+#gitDiffDrawer{
+  position:fixed;top:var(--bar-height);right:0;bottom:0;z-index:42;
+  width:min(740px,92vw);height:calc(100dvh - var(--bar-height));
+  padding:0;border-left:1px solid var(--line);border-right:0;
+  background:var(--bg);box-shadow:-18px 0 48px #000b;
+  display:flex;flex-direction:column;overflow:hidden
+}
+.gitDrawerHead{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
+  padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)
+}
+.gitDrawerTitle{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px}
+.gitDrawerTitle strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitBranchPill{
+  padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;
+  background:var(--chip);border:1px solid var(--line);color:var(--accent);white-space:nowrap
+}
+.gitTrack{font-size:11.5px;white-space:nowrap}
+.gitDrawerBtns{gap:4px;flex:none}
+.gitDrawerBtns .tool{width:30px;height:30px;min-height:0;padding:5px}
+.gitSummaryBar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
+  padding:7px 14px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);background:#141413
+}
+.gitTotals{display:inline-flex;gap:8px;font-family:Consolas,monospace}
+.gitErr{margin:10px 14px 0;padding:10px 12px;font-size:13px}
+.gitDrawerBody{flex:1;min-height:0;display:flex;flex-direction:column}
+.gitFileList{
+  max-height:34%;min-height:84px;overflow-y:auto;flex:none;
+  padding:6px 8px;border-bottom:1px solid var(--line);background:#131312;display:flex;flex-direction:column;gap:2px
+}
+.gitFileRow{
+  width:100%;min-height:32px;padding:4px 8px;gap:8px;justify-content:flex-start;
+  font-size:12.5px;border-radius:6px;color:var(--text)
+}
+.gitFileRow.active{background:var(--chip);color:var(--accent)}
+.gitCode{
+  width:18px;height:18px;border-radius:4px;flex:none;display:inline-grid;place-items:center;
+  font:700 11px/1 Consolas,monospace
+}
+.gitCode.add{background:#1b3526;color:#93e4b2}
+.gitCode.mod{background:#352b18;color:#f0c674}
+.gitCode.del{background:#3a1f1c;color:#f4a28c}
+.gitFilePath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-family:Consolas,monospace}
+.gitStagedTag{
+  padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;
+  background:#1b3526;color:#93e4b2;flex:none
+}
+.gitStat{margin-left:auto;font:11px Consolas,monospace;color:var(--muted);flex:none}
+.gitDiffPane{flex:1;min-height:0;overflow:auto;background:#0d0d0c;padding:0}
+.gitDiffFileHead{
+  position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 14px;background:#161614;border-bottom:1px solid var(--line);font-size:12px
+}
+.gitDiffCode{
+  margin:0;padding:10px 0 24px;font:12.5px/1.5 "Cascadia Mono",Consolas,monospace;
+  white-space:pre;overflow-x:auto
+}
+.gitDiffCode>span{display:block;padding:0 14px;min-width:max-content}
+.gdAdd{color:#9ae6b4;background:#142b1d}
+.gdDel{color:#fca591;background:#301815}
+.gdHunk{color:var(--accent);background:#1b1a17;padding-block:2px}
+.gdMeta{color:var(--muted)}
+.gdCtx{color:#dcd6ca}
+.gitEmpty{padding:20px 14px;text-align:center;font-size:13px;margin:0}

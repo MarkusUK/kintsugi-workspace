@@ -5,6 +5,8 @@ const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { WebSocketServer } = require('ws')
+const { getGitStatus, getGitFileDiff } = require('./git-diff')
+const { saveImageAttachment, MAX_IMAGE_BYTES } = require('./attachments')
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -142,6 +144,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     ['/desktop/messages.js', path.join(desktopDir, 'messages.js')],
     ['/desktop/voice.js', path.join(desktopDir, 'voice.js')],
     ['/desktop/alerts.js', path.join(desktopDir, 'alerts.js')],
+    ['/desktop/git-drawer.js', path.join(desktopDir, 'git-drawer.js')],
     ['/desktop/terminal.js', path.join(desktopDir, 'terminal.js')]
   ])
 
@@ -577,6 +580,32 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
         }
         const ok = host.writeInput(Number(body.workspace), Number(body.id), body.data, body.clientId || ('remote:' + device.id))
         return sendJson(res, 200, { ok })
+      }
+
+      if (req.method === 'POST' && pathname === '/api/git/status') {
+        const body = await readJsonBody(req, 16 * 1024)
+        const w = host.getWorkspace(Number(body.workspace))
+        if (!w || w.kind === 'terminal') return sendJson(res, 400, { error: 'Open a repository workspace to inspect Git changes.' })
+        return sendJson(res, 200, await getGitStatus(w.cwd))
+      }
+
+      if (req.method === 'POST' && pathname === '/api/git/diff') {
+        const body = await readJsonBody(req, 16 * 1024)
+        const w = host.getWorkspace(Number(body.workspace))
+        if (!w || w.kind === 'terminal') return sendJson(res, 400, { error: 'Open a repository workspace to inspect Git changes.' })
+        return sendJson(res, 200, await getGitFileDiff(w.cwd, body.path, {
+          staged: body.staged === true,
+          untracked: body.untracked === true
+        }))
+      }
+
+      if (req.method === 'POST' && pathname === '/api/attachments/upload') {
+        const buf = await readRawBody(req, MAX_IMAGE_BYTES)
+        const mimeType = String(req.headers['content-type'] || 'image/png')
+        const rawName = String(req.headers['x-file-name'] || 'screenshot.png')
+        let filename = rawName
+        try { filename = decodeURIComponent(rawName) } catch {}
+        return sendJson(res, 200, saveImageAttachment(buf, { mimeType, filename }))
       }
 
       const snapMatch = pathname.match(/^\/api\/workspaces\/(\d+)\/sessions\/(\d+)\/snapshot$/)

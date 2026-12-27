@@ -565,6 +565,37 @@
     return startBrowserRecognition(textarea)
   }
 
+  async function uploadImageFile(file, textarea) {
+    if (!file || !kin.uploadImage) return
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type || '')) {
+      toast('Choose a PNG, JPEG, WebP, or GIF image.')
+      return
+    }
+    setStatus('Uploading image to PC…', 'info')
+    try {
+      let result
+      if (window.__KIN_REMOTE__) {
+        result = await kin.uploadImage({ blob: file, mimeType: file.type, filename: file.name || 'screenshot.png' })
+      } else {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        result = await kin.uploadImage({ bytes, mimeType: file.type, filename: file.name || 'screenshot.png' })
+      }
+      const savedPath = result?.path
+      if (savedPath && textarea) {
+        const token = /\s/.test(savedPath) ? `"${savedPath}"` : savedPath
+        textarea.value = joinText(textarea.value, token)
+        if (textarea === targetTextarea) baseText = textarea.value
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+        textarea.focus()
+        setStatus('Image attached', 'ok')
+        toast('Image saved on PC and path inserted')
+      }
+    } catch (err) {
+      setStatus('Upload error: ' + (err.message || err), 'warn')
+      toast(err.message || 'Image upload failed.')
+    }
+  }
+
   function ensureDock() {
     if (dock && dock.isConnected) return dock
     dock = document.createElement('section')
@@ -585,6 +616,8 @@
       <textarea id="voiceInput" rows="2" placeholder="Speak or type your prompt for the focused terminal… (Enter sends, Shift+Enter adds a newline)"></textarea>
       <div class="voiceFooter">
         <button type="button" class="plain voiceMicBtn" id="voiceToggleMic">${icon('mic')}<span>Start mic</span></button>
+        <button type="button" class="plain voiceAttachBtn" id="voiceAttachBtn" title="Attach screenshot or image for agent">${icon('image')}</button>
+        <input type="file" id="voiceFileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
         <select id="voiceEngineSelect" class="voiceEngineSelect" aria-label="Voice engine" title="Voice recognition engine">
           <option value="auto">Auto engine</option>
           <option value="whisper">4090 Whisper</option>
@@ -627,6 +660,22 @@
       if (listening) stopListening(true)
       else startListening(input)
     }
+    const fileInput = dock.querySelector('#voiceFileInput')
+    dock.querySelector('#voiceAttachBtn').onclick = () => fileInput.click()
+    fileInput.onchange = () => {
+      const file = fileInput.files?.[0]
+      fileInput.value = ''
+      if (file) uploadImageFile(file, input)
+    }
+    input.addEventListener('paste', event => {
+      const items = [...(event.clipboardData?.items || [])]
+      const imgItem = items.find(it => it.type && it.type.startsWith('image/'))
+      if (!imgItem) return
+      const file = imgItem.getAsFile()
+      if (!file) return
+      event.preventDefault()
+      uploadImageFile(file, input)
+    })
     dock.querySelector('#voiceEngineSelect').onchange = event => {
       preferredEngine = event.target.value
       try { localStorage.setItem('kin.voiceEngine', preferredEngine) } catch {}
@@ -738,6 +787,7 @@
       return false
     },
     refreshStatus: refreshWhisperStatus,
+    uploadImageFile,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {
       if (listening) stopListening(false, true)

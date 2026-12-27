@@ -269,7 +269,16 @@ function dashboard(){
       const isTerm=w.kind==='terminal'
       const title=isTerm?w.shellName:projectName(w.cwd)
       return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span>${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':''))
-    }).join(''):btn('page:workspace','Choose a project to start a workspace.','hint')}</section></div>`
+    }).join(''):(()=>{
+      let saved=[]
+      try{
+        const raw=kinStore.get('kin.lastSession.v1')
+        const parsed=Array.isArray(raw)?raw:JSON.parse(raw||'[]')
+        if(Array.isArray(parsed))saved=parsed.filter(x=>x&&x.cwd&&Array.isArray(x.providers)&&x.providers.length)
+      }catch{}
+      const reopen=saved.length?`<div class="reopenCard"><div class="reopenInfo"><strong>Reopen last workspace${saved.length===1?'':'s'} (${saved.length})</strong><span class="muted">${h(saved.map(s=>`${projectName(s.cwd)} (${s.providers.length})`).join(' · '))}</span></div><div class="row">${button('reopenLast','Reopen with resume','reset','cta')}${btn('clearLastSession','Dismiss','link')}</div></div>`:''
+      return reopen+btn('page:workspace','Choose a project to start a workspace.','hint')
+    })()}</section></div>`
 }
 function emptyState(){
   if(!online)return '<p class="empty">No cached entries. Check the Log service or retry.</p>'

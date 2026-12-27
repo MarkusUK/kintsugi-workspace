@@ -165,7 +165,25 @@ function createWorkspaceHost({
     return [...workspaces.values()].map(serializeWorkspace)
   }
 
+  function persistLastSessionSnapshot() {
+    if (!store) return
+    const openRepos = [...workspaces.values()]
+      .filter(w => w.kind !== 'terminal' && w.cwd && w.slots.length > 0)
+      .map(w => ({
+        cwd: w.cwd,
+        layout: w.layout,
+        providers: w.slots.map(id => w.providers[id]).filter(Boolean),
+        connected: !!w.connected
+      }))
+      .filter(item => item.providers.length > 0)
+    if (!openRepos.length) return
+    try { store.set('kin.lastSession.v1', JSON.stringify(openRepos)) } catch {}
+  }
+
   function emitState(reason = 'update', workspaceId = null) {
+    if (reason === 'start' || reason === 'layout' || reason === 'session:new' || reason === 'session:stop') {
+      persistLastSessionSnapshot()
+    }
     emitter.emit('state', { reason, workspace: workspaceId, workspaces: listWorkspaces() })
   }
 
@@ -604,10 +622,13 @@ function createWorkspaceHost({
     const w = workspaces.get(workspaceId)
     if (!w) throw Error('Unknown workspace')
     stopWorkspaceInternal(w)
+    if (workspaces.size > 0) persistLastSessionSnapshot()
     return true
   }
 
   function stopAll() {
+    // Preserve last open workspaces snapshot before tearing down on app quit / reboot.
+    persistLastSessionSnapshot()
     clearInterval(idleSweepTimer)
     idleSweepTimer = null
     for (const w of [...workspaces.values()]) stopWorkspaceInternal(w)

@@ -342,6 +342,11 @@ function trayHint(){
 function loginHint(){
   return background.runInTray?'At sign-in, start quietly in the tray.':'At sign-in, show the dashboard.'
 }
+function awakeHint(){
+  if(!background.keepAwakeWhileRunning)return 'Windows manages sleep normally even while workspaces are open.'
+  if(background.awakeActive)return `Active now (${background.runningSessions||1} running session${background.runningSessions===1?'':'s'}) — Windows will stay awake while your monitor can still turn off.`
+  return 'Prevents Windows from sleeping while any workspace or terminal is running (your monitor can still turn off).'
+}
 async function changeBackground(input){
   const controls=document.querySelectorAll('[data-background]')
   controls.forEach(el=>el.disabled=true)
@@ -355,6 +360,7 @@ async function changeBackground(input){
     }
     if($('#trayHint'))$('#trayHint').textContent=trayHint()
     if($('#loginHint'))$('#loginHint').textContent=loginHint()
+    if($('#awakeHint'))$('#awakeHint').textContent=awakeHint()
   }
 }
 function settings(){
@@ -371,6 +377,8 @@ function settings(){
     <p id="trayHint">${h(trayHint())}</p>
     <label><input type="checkbox" data-background="startWithWindows" ${background.startWithWindows?'checked':''}> Start with Windows</label>
     <p id="loginHint">${loginHint()}</p>
+    <label><input type="checkbox" data-background="keepAwakeWhileRunning" ${background.keepAwakeWhileRunning!==false?'checked':''}> Keep PC awake while workspaces are running</label>
+    <p id="awakeHint">${h(awakeHint())}</p>
     <h2>Kintsugi Log</h2><p id="logStatus">${h(logStatus())}</p>
     <details class="logDetails"><summary>Technical details</summary>
     <p>The local address lets klog and MCP send entries from other terminals on this PC.</p>

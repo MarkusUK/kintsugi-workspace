@@ -26,10 +26,13 @@ test('tray preference survives a restart and login is explicitly enabled per app
     }
   }
   const first=preferences(app,'electron.exe')
-  assert.deepEqual(first.state(),{runInTray:true,startWithWindows:false})
+  assert.deepEqual(first.state(),{runInTray:true,startWithWindows:false,keepAwakeWhileRunning:true})
   first.saveTray(false)
+  first.saveKeepAwake(false)
   const second=preferences(app,'electron.exe')
   assert.equal(second.state().runInTray,false)
+  assert.equal(second.state().keepAwakeWhileRunning,false)
+  assert.throws(()=>second.saveKeepAwake('yes'))
   assert.equal(writes.length,0)
   second.setStartup(true)
   assert.deepEqual(writes[0],{

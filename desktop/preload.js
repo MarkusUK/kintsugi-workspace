@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('kin', {
   resized: listen('pty:resized'),
   promptInbox: call('inbox:prompt'),
   onToast: listen('app:toast'),
+  onAlert: listen('agent:alert'),
   remoteStatus: call('remote:status'),
   remoteToggle: call('remote:toggle'),
   remotePort: call('remote:port'),

@@ -54,7 +54,16 @@ function defaultLayoutForCount(count, preferredTwo = 'columns') {
   return 'quad'
 }
 
-function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null, commandMap = null, quickShellMap = null } = {}) {
+function createWorkspaceHost({
+  store,
+  onClaudeStart = () => {},
+  spawnPty = null,
+  commandMap = null,
+  quickShellMap = null,
+  idleQuietMs = 4500,
+  minWorkMs = 6000,
+  minWorkBytes = 320
+} = {}) {
   const emitter = new EventEmitter()
   const commands = commandMap || providers()
   const shells = quickShellMap || quickShells()
@@ -62,6 +71,49 @@ function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null,
   const shellExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
   let serial = 0
   let agyLimitCache = { at: 0, value: null, inflight: null }
+  let idleSweepTimer = null
+
+  function checkIdleAlerts(now = Date.now()) {
+    let anyPending = false
+    for (const w of workspaces.values()) {
+      for (const [id, rec] of w.terminals) {
+        if (!rec.workStartAt) continue
+        const quietFor = now - (rec.workLastAt || rec.workStartAt)
+        if (quietFor < idleQuietMs) {
+          anyPending = true
+          continue
+        }
+        const workedMs = (rec.workLastAt || now) - rec.workStartAt
+        const bytes = rec.workBytes || 0
+        rec.workStartAt = 0
+        rec.workLastAt = 0
+        rec.workBytes = 0
+        // Only fire when a session did meaningful work (either >= minWorkMs or >= 3s + substantial output)
+        if (workedMs >= minWorkMs || (workedMs >= 3000 && bytes >= minWorkBytes)) {
+          emitter.emit('agent:alert', {
+            kind: 'idle',
+            workspace: w.workspace,
+            id,
+            project: w.kind === 'terminal' ? (w.shellName || 'Terminal') : projectName(w.cwd),
+            session: sessionLabel(w, id),
+            provider: w.providers[id] || '',
+            workedSec: Math.max(1, Math.round(workedMs / 1000)),
+            at: now
+          })
+        }
+      }
+    }
+    if (!anyPending && idleSweepTimer) {
+      clearInterval(idleSweepTimer)
+      idleSweepTimer = null
+    }
+  }
+
+  function ensureIdleSweep() {
+    if (idleSweepTimer) return
+    idleSweepTimer = setInterval(() => checkIdleAlerts(), Math.min(1000, Math.max(100, Math.floor(idleQuietMs / 4))))
+    idleSweepTimer.unref?.()
+  }
 
   function getPtySpawn() {
     if (spawnPty) return spawnPty
@@ -194,6 +246,17 @@ function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null,
         const to = args.to - 1
         const m = postMessageToSession(w, id, to, args.message, args.replyTo)
         emitter.emit('toast', m.sender + ' → ' + m.recipient + ' · Kin inbox')
+        emitter.emit('agent:alert', {
+          kind: 'inbox',
+          workspace: w.workspace,
+          id: to,
+          project: projectName(w.cwd),
+          session: m.recipient,
+          sender: m.sender,
+          messageId: m.id,
+          preview: String(m.body || '').slice(0, 120),
+          at: m.time
+        })
         return {
           id: m.id,
           to: m.recipient,
@@ -218,12 +281,19 @@ function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null,
     }
   }
 
-  function markWorking(w, id, duration = 2600) {
+  function markWorking(w, id, duration = 2600, bytes = 0) {
     if (!w || !w.alive[id]) return
     const now = Date.now()
     const until = now + duration
     const wasWorking = (w.busyUntil[id] || 0) > now
     if ((w.busyUntil[id] || 0) < until) w.busyUntil[id] = until
+    const rec = w.terminals.get(id)
+    if (rec) {
+      if (!rec.workStartAt) rec.workStartAt = now
+      rec.workLastAt = now
+      rec.workBytes = (rec.workBytes || 0) + bytes
+      ensureIdleSweep()
+    }
     if (!wasWorking) emitState('working', w.workspace)
   }
 
@@ -297,7 +367,7 @@ function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null,
         }
         try { rec.headless.write(data) } catch {}
         extractOsc9Directory(data)
-        if (isWorkOutput(w, id, data)) markWorking(w, id)
+        if (isWorkOutput(w, id, data)) markWorking(w, id, 2600, data.length)
         emitter.emit('pty:data', { workspace: w.workspace, id, data })
       } else {
         rec.queue = ''
@@ -538,6 +608,8 @@ function createWorkspaceHost({ store, onClaudeStart = () => {}, spawnPty = null,
   }
 
   function stopAll() {
+    clearInterval(idleSweepTimer)
+    idleSweepTimer = null
     for (const w of [...workspaces.values()]) stopWorkspaceInternal(w)
   }
 

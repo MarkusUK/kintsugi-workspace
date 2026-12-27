@@ -141,6 +141,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     ['/desktop/memory.js', path.join(desktopDir, 'memory.js')],
     ['/desktop/messages.js', path.join(desktopDir, 'messages.js')],
     ['/desktop/voice.js', path.join(desktopDir, 'voice.js')],
+    ['/desktop/alerts.js', path.join(desktopDir, 'alerts.js')],
     ['/desktop/terminal.js', path.join(desktopDir, 'terminal.js')]
   ])
 
@@ -195,6 +196,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
   const onPtyResized = payload => broadcast({ type: 'pty:resized', ...payload })
   const onHostState = payload => broadcast({ type: 'workspace:state', ...payload })
   const onHostToast = message => broadcast({ type: 'toast', message })
+  const onHostAlert = alert => broadcast({ type: 'agent:alert', alert })
 
   function notifyLogChanged() {
     broadcast({ type: 'log:changed' })
@@ -699,6 +701,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     host.on('pty:resized', onPtyResized)
     host.on('state', onHostState)
     host.on('toast', onHostToast)
+    host.on('agent:alert', onHostAlert)
 
     heartbeatTimer = setInterval(() => {
       for (const [ws, info] of clients) {
@@ -724,6 +727,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     host.off('pty:resized', onPtyResized)
     host.off('state', onHostState)
     host.off('toast', onHostToast)
+    host.off('agent:alert', onHostAlert)
 
     for (const [ws, info] of clients) {
       host.releaseClient(info.clientId)

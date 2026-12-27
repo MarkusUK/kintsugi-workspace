@@ -121,7 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
+    <div class="row">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
     ${tool('fullscreen','expand','Enter full screen')}${btn('stop',icon('power'),'tool danger stopWorkspaceBtn',isTerm?'Close terminal':'Stop workspace')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
@@ -1029,6 +1029,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   renderWorkspaceTabs(w)
   renderPaneQuickSwitch(w)
   updateStrips(w)
+  window.kinAlerts?.syncButtons?.()
   refreshBranches(w)
   refreshLimits(w)
   sidebar()
@@ -1139,6 +1140,7 @@ async function terminalAction(type,arg,button){
     case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
     case 'fullscreen':return setFullscreen(!isFullscreen())
     case 'voice':return window.kinVoice?.toggle?.()
+    case 'alerts':return window.kinAlerts?.toggleMenu?.(button)
     case 'immersive':{
       const hidden=work.classList.toggle('immersive')
       work.classList.remove('peek')

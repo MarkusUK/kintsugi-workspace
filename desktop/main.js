@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nativeImage } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
@@ -28,6 +28,21 @@ let initial = launchOptions(process.argv, process.cwd())
 
 let store, host, remoteAuth, remoteServer, whisper
 let usageWatcher = null, usageNotifyTimer = null
+let sleepBlockerId = null
+
+function syncPowerBlocker() {
+  const shouldHold = !!(background?.state?.().keepAwakeWhileRunning && host && host.runningCount() > 0)
+  if (shouldHold) {
+    if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
+      sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension')
+    }
+  } else if (sleepBlockerId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(sleepBlockerId)) powerSaveBlocker.stop(sleepBlockerId)
+    } catch {}
+    sleepBlockerId = null
+  }
+}
 
 function launchOptions(argv, cwd) {
   const idx = argv.indexOf('open')
@@ -112,10 +127,11 @@ function initHostServices() {
     onClaudeStart: () => ensureClaudeUsageWatch()
   })
   host.on('pty:data', payload => send('pty:data', payload))
-  host.on('pty:exit', payload => send('pty:exit', payload))
+  host.on('pty:exit', payload => { syncPowerBlocker(); send('pty:exit', payload) })
   host.on('pty:resized', payload => send('pty:resized', payload))
-  host.on('state', payload => send('workspace:state', payload))
+  host.on('state', payload => { syncPowerBlocker(); send('workspace:state', payload) })
   host.on('toast', message => send('app:toast', message))
+  host.on('agent:alert', alert => send('agent:alert', alert))
 
   whisper = createWhisperService({
     configFile: path.join(userData, 'whisper.json'),
@@ -181,7 +197,9 @@ function disableTray() {
 }
 
 function backgroundSettings() {
-  return { ...background.state(), runInTray: !!tray, trayError }
+  const runningSessions = host ? host.runningCount() : 0
+  const awakeActive = sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)
+  return { ...background.state(), runInTray: !!tray, trayError, awakeActive, runningSessions }
 }
 
 function claudeUsagePath() {
@@ -225,6 +243,7 @@ function finishQuit() {
   cancelPendingConfirms()
   stopClaudeUsageWatch()
   host?.stopAll()
+  syncPowerBlocker()
   disableTray()
   if (window && !window.isDestroyed()) window.destroy()
   Promise.allSettled([
@@ -302,7 +321,7 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.on('query-session-end', () => { shuttingDown = true })
-  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); host?.stopAll(); whisper?.close(); remoteServer?.stop(); log.close() })
+  window.on('session-end', () => { shuttingDown = true; stopClaudeUsageWatch(); host?.stopAll(); syncPowerBlocker(); whisper?.close(); remoteServer?.stop(); log.close() })
   window.webContents.on('render-process-gone', () => {
     ready = false
     cancelPendingConfirms()
@@ -459,6 +478,10 @@ handle('voice:transcribe', async ({ bytes, mimeType, prompt, language, preview =
 handle('background:change', (key, value) => {
   if (typeof value !== 'boolean') throw Error('Invalid background preference.')
   if (key === 'startWithWindows') background.setStartup(value)
+  else if (key === 'keepAwakeWhileRunning') {
+    background.saveKeepAwake(value)
+    syncPowerBlocker()
+  }
   else if (key === 'runInTray') {
     const hadTray = !!tray
     if (value) enableTray()

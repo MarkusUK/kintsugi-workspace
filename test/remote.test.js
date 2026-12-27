@@ -389,3 +389,35 @@ test('whisper service persists settings and transcribes against a local server',
   t.after(() => reloaded.close())
   assert.equal((await reloaded.status()).externalUrl, mockUrl)
 })
+
+test('workspace host emits agent:alert once when sustained work transitions to idle', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'project')
+  fs.mkdirSync(repoDir)
+  const fakePty = createFakePtyFactory()
+  const store = createStore(path.join(dir, 'store.json'))
+  const host = createWorkspaceHost({
+    store,
+    spawnPty: fakePty.spawn,
+    idleQuietMs: 180,
+    minWorkMs: 120,
+    minWorkBytes: 10
+  })
+  t.after(() => host.stopAll())
+
+  const alerts = []
+  host.on('agent:alert', a => alerts.push(a))
+
+  const started = host.startWorkspace({ folder: repoDir, team: ['claude'], connected: true, layout: 'single' })
+  // Backdate pane start so isWorkOutput treats incoming output as active agent work immediately
+  host.getWorkspace(started.workspace).paneStartedAt[0] = Date.now() - 5000
+  fakePty.spawned[0].emitData('Working on refactor step 1...\r\n')
+  await new Promise(r => setTimeout(r, 140))
+  fakePty.spawned[0].emitData('Completed refactor and verified tests.\r\n')
+
+  await new Promise(r => setTimeout(r, 420))
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].kind, 'idle')
+  assert.equal(alerts[0].project, 'project')
+  assert.equal(alerts[0].session, 'claude · 1')
+})

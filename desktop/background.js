@@ -16,11 +16,22 @@ function loginTarget(app, executable) {
 function preferences(app, executable = process.execPath) {
   const file = path.join(app.getPath('userData'), 'background.json')
   let runInTray = true
+  let keepAwakeWhileRunning = true
   try {
-    runInTray = JSON.parse(fs.readFileSync(file, 'utf8')).runInTray === true
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    runInTray = parsed.runInTray === true
+    if (typeof parsed.keepAwakeWhileRunning === 'boolean') {
+      keepAwakeWhileRunning = parsed.keepAwakeWhileRunning
+    }
   } catch (error) {
     // Keep the window accessible if the saved preference is unreadable.
     if (error.code !== 'ENOENT') runInTray = false
+  }
+
+  function persist() {
+    const tmp = file + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify({ runInTray, keepAwakeWhileRunning }) + '\n', { flush: true })
+    fs.renameSync(tmp, file)
   }
 
   function state() {
@@ -33,15 +44,19 @@ function preferences(app, executable = process.execPath) {
       path.relative(item.path, target.path) === '' &&
       item.args.length === target.args.length &&
       item.args.every((arg, i) => arg === target.args[i]))
-    return { runInTray, startWithWindows }
+    return { runInTray, startWithWindows, keepAwakeWhileRunning }
   }
 
   function saveTray(value) {
     if (typeof value !== 'boolean') throw Error('Invalid tray preference.')
-    const tmp = file + '.tmp'
-    fs.writeFileSync(tmp, JSON.stringify({runInTray:value}) + '\n', {flush:true})
-    fs.renameSync(tmp, file)
     runInTray = value
+    persist()
+  }
+
+  function saveKeepAwake(value) {
+    if (typeof value !== 'boolean') throw Error('Invalid keep-awake preference.')
+    keepAwakeWhileRunning = value
+    persist()
   }
 
   function setStartup(value) {
@@ -54,7 +69,7 @@ function preferences(app, executable = process.execPath) {
     }
   }
 
-  return {state, saveTray, setStartup}
+  return { state, saveTray, saveKeepAwake, setStartup }
 }
 
 // A gold disk with the same branching seam as the Kin sidebar.

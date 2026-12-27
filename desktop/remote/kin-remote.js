@@ -312,6 +312,9 @@ if ('serviceWorker' in navigator) {
         case 'toast':
           emit('app:toast', msg.message)
           break
+        case 'agent:alert':
+          emit('agent:alert', msg.alert)
+          break
       }
     })
 
@@ -440,6 +443,7 @@ if ('serviceWorker' in navigator) {
     },
     voiceChanged: listen('voice:changed'),
     onToast: listen('app:toast'),
+    onAlert: listen('agent:alert'),
     onRequest: () => {},
     respond: () => {},
     onConfirm: () => {},

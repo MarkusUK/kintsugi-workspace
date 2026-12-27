@@ -63,6 +63,16 @@
 .remoteClient .sidebarHead .logo svg {
   color: var(--remote-accent);
 }
+/* Tint the Dashboard hero woodblock banner to match the active Remote accent theme */
+html[data-remote-accent="jade"] .remoteClient .hero .picture {
+  filter: hue-rotate(132deg) saturate(1.12) brightness(.96);
+}
+html[data-remote-accent="indigo"] .remoteClient .hero .picture {
+  filter: hue-rotate(192deg) saturate(1.18) brightness(.98);
+}
+html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
+  filter: hue-rotate(-24deg) saturate(1.25) brightness(.96);
+}
 .remoteSidebarBanner {
   display: flex;
   align-items: center;

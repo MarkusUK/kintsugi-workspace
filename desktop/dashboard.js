@@ -201,11 +201,12 @@ function renderShortcuts(){
     const open=btn(openAction,icon('folder')+'<span>'+h(r.name+(duplicate?' · '+parent:''))+'</span>','projectName',r.repoPath||r.name)
     const pinBtn=btn('pinProject:'+encodeURIComponent(key),icon('pin'),'tool pinProject'+(isPinned?' isPinned':''),isPinned?'Unpin '+r.name:'Pin '+r.name)
     const count=w?.alive?.filter(Boolean).length||0
-    const working=w&&isWorkspaceWorking(w)
-    const status=count?' · '+count+' running terminal'+(count===1?'':'s')+(working?' · Working':''):''
+    const attn=w&&typeof isWorkspaceNeedingAttention==='function'&&isWorkspaceNeedingAttention(w)
+    const working=!attn&&w&&isWorkspaceWorking(w)
+    const status=count?' · '+count+' running terminal'+(count===1?'':'s')+(attn?' · Input needed':working?' · Working':''):''
     const title=(w?'Return to workspace for ':'Open workspace for ')+r.name+status
     const startAction=w?'resume:'+w.id:index>=0?'launch:'+index:''
-    const start=r.repoPath&&startAction?btn(startAction,icon('desk'),'tool launchWorkspace'+(count?' liveWorkspace':'')+(working?' working':''),title):''
+    const start=r.repoPath&&startAction?btn(startAction,icon('desk'),'tool launchWorkspace'+(count?' liveWorkspace':'')+(attn?' needsAttention':working?' working':''),title):''
     return '<div class="shortcut'+(key===selected?' current':'')+(w?' openWorkspace':'')+(isPinned?' pinnedProject':'')+'">'+open+pinBtn+start+'</div>'
   }).join('')
   const toggle=total>PROJECT_LIMIT?btn('toggleProjects',showAllProjects?'Show less':'Show more ('+(total-PROJECT_LIMIT)+')','moreProjects'):''
@@ -267,8 +268,9 @@ function dashboard(){
       const count=w.alive.filter(Boolean).length
       const isTerm=w.kind==='terminal'
       const title=isTerm?w.shellName:projectName(w.cwd)
-      const working=isWorkspaceWorking(w)
-      return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span class="repoStatus${count?' running':''}${working?' working':''}">${count} terminal${count===1?'':'s'} running</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':' liveHint'))
+      const attn=typeof isWorkspaceNeedingAttention==='function'&&isWorkspaceNeedingAttention(w)
+      const working=!attn&&isWorkspaceWorking(w)
+      return btn('resume:'+w.id,`<strong>${h(title)}${isTerm?' <span class="termTag">Terminal</span>':''}</strong><span class="repoStatus${count?' running':''}${attn?' needsAttention':working?' working':''}">${count} terminal${count===1?'':'s'} running${attn?' · Input needed':''}</span><span class="choicePath">${h(w.cwd)}</span>`,'hint'+(isTerm?' terminalHint':' liveHint'))
     }).join(''):(()=>{
       let saved=[]
       try{

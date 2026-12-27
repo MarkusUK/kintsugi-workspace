@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('kin', {
   gitStatus: call('git:status'),
   gitDiff: call('git:diff'),
   uploadImage: call('attachment:upload'),
+  uploadAttachment: call('attachment:upload'),
   onRequest: listen('workspace:request'),
   respond: (key, result, error) => ipcRenderer.send('workspace:response', key, result, error),
   onConfirm: listen('confirm:open'),

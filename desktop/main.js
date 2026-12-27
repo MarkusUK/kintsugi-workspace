@@ -13,7 +13,7 @@ const { createRemoteAuth } = require('./remote-auth')
 const { createRemoteServer } = require('./remote-server')
 const { createWhisperService } = require('./whisper-service')
 const { getGitStatus, getGitFileDiff } = require('./git-diff')
-const { saveImageAttachment } = require('./attachments')
+const { saveAttachment } = require('./attachments')
 const { getTailscaleStatus, configureTailscaleServe, disableTailscaleServe } = require('./tailscale')
 const { randomUUID } = require('node:crypto')
 
@@ -134,7 +134,12 @@ function initHostServices() {
   host.on('pty:resized', payload => send('pty:resized', payload))
   host.on('state', payload => { syncPowerBlocker(); send('workspace:state', payload) })
   host.on('toast', message => send('app:toast', message))
-  host.on('agent:alert', alert => send('agent:alert', alert))
+  host.on('agent:alert', alert => {
+    if (alert?.kind === 'attention' && window && !window.isDestroyed() && !window.isFocused()) {
+      try { window.flashFrame(true) } catch {}
+    }
+    send('agent:alert', alert)
+  })
 
   whisper = createWhisperService({
     configFile: path.join(userData, 'whisper.json'),
@@ -512,7 +517,7 @@ handle('attachment:upload', async ({ bytes, mimeType, filename } = {}) => {
     : bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     : typeof bytes === 'string' ? Buffer.from(bytes, 'base64')
     : Buffer.alloc(0)
-  return saveImageAttachment(buf, { mimeType, filename })
+  return saveAttachment(buf, { mimeType, filename })
 })
 
 handle('background:change', (key, value) => {

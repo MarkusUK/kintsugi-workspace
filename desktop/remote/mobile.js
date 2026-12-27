@@ -185,8 +185,8 @@
         <div class="composerRow">
           <button type="button" class="composerToggleKeys${showQuickKeys ? ' active' : ''}" id="toggleQuickKeys" title="Toggle terminal keys" aria-label="Toggle terminal keys">⌘</button>
           <button type="button" class="composerVoiceBtn" id="mobileVoiceBtn" title="Voice input" aria-label="Voice input" aria-pressed="false">${icon('mic')}</button>
-          <button type="button" class="composerAttachBtn" id="mobileAttachBtn" title="Attach screenshot or photo" aria-label="Attach screenshot or photo">${icon('image')}</button>
-          <input type="file" id="mobileImageInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <button type="button" class="composerAttachBtn" id="mobileAttachBtn" title="Attach image or small video" aria-label="Attach image or small video">${icon('image')}</button>
+          <input type="file" id="mobileImageInput" accept="${window.kinVoice?.MEDIA_ACCEPT || 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'}" hidden>
           <textarea id="mobilePromptInput" rows="1" placeholder="Prompt or tap mic…" enterkeyhint="send"></textarea>
           <button type="button" class="cta composerSendBtn" id="mobilePromptSend">Send</button>
         </div>`
@@ -242,17 +242,14 @@
         mobileImg.onchange = () => {
           const file = mobileImg.files?.[0]
           mobileImg.value = ''
-          if (file) window.kinVoice?.uploadImageFile?.(file, input)
+          if (file) window.kinVoice?.uploadMediaFile?.(file, input)
         }
       }
       input.addEventListener('paste', event => {
-        const items = [...(event.clipboardData?.items || [])]
-        const imgItem = items.find(it => it.type && it.type.startsWith('image/'))
-        if (!imgItem) return
-        const file = imgItem.getAsFile()
+        const file = window.kinVoice?.findClipboardMediaFile?.(event.clipboardData)
         if (!file) return
         event.preventDefault()
-        window.kinVoice?.uploadImageFile?.(file, input)
+        window.kinVoice?.uploadMediaFile?.(file, input)
       })
       const autoSize = () => {
         input.style.height = 'auto'
@@ -318,11 +315,13 @@
     const pills = team.slots.map((id, slot) => {
       const name = team.providers[id] || ('Pane ' + (slot + 1))
       const isActive = slot === (team.active || 0)
-      const busy = team.alive[id] && (team.busyUntil?.[id] || 0) > now
+      const attn = team.alive[id] && !!team.attention?.[id]
+      const busy = !attn && team.alive[id] && (team.busyUntil?.[id] || 0) > now
       const unread = team.messages.filter(m => m.to === id && !m.agentRead).length
-      return `<button type="button" class="mobilePanePill${isActive ? ' active' : ''}${busy ? ' working' : ''}" data-mobile-pane="${slot}">` +
+      return `<button type="button" class="mobilePanePill${isActive ? ' active' : ''}${attn ? ' needsAttention' : busy ? ' working' : ''}" data-mobile-pane="${slot}">` +
         `<i class="pillDot${team.alive[id] ? ' live' : ''}"></i>` +
         `<span>${h((slot + 1) + ' · ' + name)}</span>` +
+        `${attn ? '<span class="pillAttn" aria-label="Input needed">!</span>' : ''}` +
         `${unread ? `<span class="pillMail">${unread}</span>` : ''}</button>`
     }).join('')
     const fitLabel = panMode ? 'Desktop width · Pan' : 'Fit to phone'
@@ -406,12 +405,13 @@
       ['activity', 'log', 'Log']
     ]
     const liveWorkspaces = [...teams.values()].filter(w => w.alive.some(Boolean)).length
-    const anyWorking = [...teams.values()].some(w => isWorkspaceWorking(w))
+    const anyAttention = [...teams.values()].some(w => typeof isWorkspaceNeedingAttention === 'function' && isWorkspaceNeedingAttention(w))
+    const anyWorking = !anyAttention && [...teams.values()].some(w => isWorkspaceWorking(w))
     const moreActive = page === 'board' || page === 'memory' || page === 'settings'
     mobileNav.hidden = false
     const nextHtml = items.map(([id, sym, label]) => {
       const badgeHtml = id === 'workspace' && liveWorkspaces
-        ? `<span class="navBadge${anyWorking ? ' working' : ''}">${liveWorkspaces}</span>`
+        ? `<span class="navBadge${anyAttention ? ' needsAttention' : anyWorking ? ' working' : ''}">${liveWorkspaces}</span>`
         : ''
       return `<button type="button" class="${page === id ? 'current' : ''}" data-action="page:${id}">${icon(sym)}<span>${label}</span>${badgeHtml}</button>`
     }).join('') +

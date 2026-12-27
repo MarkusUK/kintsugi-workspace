@@ -6,7 +6,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { WebSocketServer } = require('ws')
 const { getGitStatus, getGitFileDiff } = require('./git-diff')
-const { saveImageAttachment, MAX_IMAGE_BYTES } = require('./attachments')
+const { saveAttachment, attachmentLimitForMime } = require('./attachments')
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -48,14 +48,15 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   })
 }
 
-function readRawBody(req, maxBytes = 20 * 1024 * 1024) {
+function readRawBody(req, maxBytes = 20 * 1024 * 1024, tooLargeMessage = null) {
   return new Promise((resolve, reject) => {
     let total = 0
     const chunks = []
     req.on('data', chunk => {
       total += chunk.length
       if (total > maxBytes) {
-        reject(Error('Audio payload too large (max 20 MB)'))
+        const fallback = `Payload too large (max ${Math.round(maxBytes / (1024 * 1024))} MB).`
+        reject(Error(tooLargeMessage || fallback))
         req.destroy()
         return
       }
@@ -539,7 +540,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
 
       if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
         if (!whisper) return sendJson(res, 400, { error: 'Local Whisper is unavailable on this host.' })
-        const buf = await readRawBody(req, 20 * 1024 * 1024)
+        const buf = await readRawBody(req, 20 * 1024 * 1024, 'Audio payload too large (max 20 MB)')
         const mimeType = String(req.headers['content-type'] || 'audio/wav')
         const rawPrompt = String(req.headers['x-voice-prompt'] || '')
         let prompt = rawPrompt
@@ -650,12 +651,20 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       }
 
       if (req.method === 'POST' && pathname === '/api/attachments/upload') {
-        const buf = await readRawBody(req, MAX_IMAGE_BYTES)
         const mimeType = String(req.headers['content-type'] || 'image/png')
-        const rawName = String(req.headers['x-file-name'] || 'screenshot.png')
+        const isVideo = mimeType.split(';')[0].trim().toLowerCase().startsWith('video/')
+        const maxBytes = attachmentLimitForMime(mimeType)
+        const maxMb = Math.round(maxBytes / (1024 * 1024))
+        const tooLargeMsg = `${isVideo ? 'Video' : 'Image'} is too large (max ${maxMb} MB).`
+        const declaredLen = Number(req.headers['content-length'] || 0)
+        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          return sendJson(res, 413, { error: tooLargeMsg })
+        }
+        const buf = await readRawBody(req, maxBytes, tooLargeMsg)
+        const rawName = String(req.headers['x-file-name'] || (isVideo ? 'clip.mp4' : 'screenshot.png'))
         let filename = rawName
         try { filename = decodeURIComponent(rawName) } catch {}
-        return sendJson(res, 200, saveImageAttachment(buf, { mimeType, filename }))
+        return sendJson(res, 200, saveAttachment(buf, { mimeType, filename }))
       }
 
       const snapMatch = pathname.match(/^\/api\/workspaces\/(\d+)\/sessions\/(\d+)\/snapshot$/)

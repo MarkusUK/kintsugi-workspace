@@ -59,8 +59,12 @@
     if (!ctx) return
     try {
       const now = ctx.currentTime
-      // Warm harmonic Kintsugi bell: E5 -> B5 for finished work, G5 -> D6 for inbox mail
-      const notes = kind === 'inbox' ? [783.99, 1174.66] : [659.25, 987.77]
+      // Warm harmonic Kintsugi bell: E5 -> B5 for finished work, G5 -> D6 for inbox mail, D5 -> A5 -> C6 for input needed
+      const notes = kind === 'inbox'
+        ? [783.99, 1174.66]
+        : kind === 'attention'
+          ? [587.33, 880.0, 1046.5]
+          : [659.25, 987.77]
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator()
         const gain = ctx.createGain()
@@ -131,12 +135,21 @@
   function handleAlert(alert) {
     if (!alert || typeof alert !== 'object') return
     const isInbox = alert.kind === 'inbox'
+    const isAttention = alert.kind === 'attention'
     const title = isInbox
       ? `Kinbox · ${alert.session}`
-      : `${alert.session} finished`
+      : isAttention
+        ? (alert.reason === 'permission'
+          ? `${alert.session} needs permission`
+          : alert.reason === 'choice'
+            ? `${alert.session} needs a choice`
+            : `${alert.session} needs input`)
+        : `${alert.session} finished`
     const body = isInbox
       ? `${alert.sender} in ${alert.project}: ${alert.preview || 'New message'}`
-      : `${alert.project} · worked ${formatDuration(alert.workedSec)} — ready for review`
+      : isAttention
+        ? `${alert.project} · ${alert.summary || 'Waiting for your response'}`
+        : `${alert.project} · worked ${formatDuration(alert.workedSec)} — ready for review`
 
     const record = { ...alert, title, body, read: false }
     history.unshift(record)
@@ -150,8 +163,10 @@
 
     if (!prefs.enabled) return
     if (prefs.sound) playChime(alert.kind)
-    if (!isInbox && typeof toast === 'function') {
-      toast(`${alert.session} finished in ${alert.project} (${formatDuration(alert.workedSec)})`)
+    if (!isInbox && typeof toast === 'function' && (!isAttention || !lookingAtSamePane)) {
+      toast(isAttention
+        ? `${title} in ${alert.project}`
+        : `${alert.session} finished in ${alert.project} (${formatDuration(alert.workedSec)})`)
     }
     showOsNotification(alert, title, body)
   }
@@ -174,7 +189,7 @@
       </div>
       <div class="alertsPrefs">
         <label class="alertPrefRow">
-          <span class="alertPrefText"><strong>Notify when ready</strong><small>Agent finishes a turn or gets Kinbox mail</small></span>
+          <span class="alertPrefText"><strong>Notify when ready</strong><small>Agent finishes, needs input, or gets Kinbox mail</small></span>
           <input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}>
         </label>
         <label class="alertPrefRow${prefs.enabled ? '' : ' isDisabled'}">
@@ -197,7 +212,7 @@
       <div class="alertsList">
         ${history.length ? history.map((item, idx) => `
           <button type="button" class="alertRow" data-alert-idx="${idx}">
-            <i class="alertDot ${item.kind === 'inbox' ? 'inbox' : 'idle'}" aria-hidden="true"></i>
+            <i class="alertDot ${item.kind === 'inbox' ? 'inbox' : item.kind === 'attention' ? 'attention' : 'idle'}" aria-hidden="true"></i>
             <span class="alertRowBody"><strong>${h(item.title)}</strong><span class="alertSub">${h(item.body)}</span></span>
             <time>${h(clock(item.at))}</time>
           </button>`).join('') : '<p class="muted popEmpty">No alerts yet — you’ll be pinged when an agent finishes a turn or receives Kinbox mail.</p>'}
@@ -271,7 +286,7 @@
     anchor?.setAttribute('aria-expanded', 'true')
     const rect = anchor.getBoundingClientRect()
     const below = innerHeight - rect.bottom
-    menu.style.maxHeight = Math.min(440, Math.max(below, rect.top) - 12) + 'px'
+    menu.style.maxHeight = Math.min(520, Math.max(below, rect.top) - 12) + 'px'
     menu.showPopover({ source: anchor })
     const left = Math.max(6, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 6))
     const top = Math.max(6, menu.offsetHeight + 6 <= below ? rect.bottom + 4 : rect.top - menu.offsetHeight - 4)

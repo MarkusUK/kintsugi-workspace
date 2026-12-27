@@ -595,73 +595,139 @@
     return startBrowserRecognition(textarea)
   }
 
-  async function uploadImageBytes(file) {
-    if (!file || !kin.uploadImage) return null
-    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type || '')) {
-      toast('Choose a PNG, JPEG, WebP, or GIF image.')
+  const MAX_IMAGE_BYTES = 15 * 1024 * 1024
+  const MAX_VIDEO_BYTES = 50 * 1024 * 1024
+  const MEDIA_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
+  const EXT_TO_MIME = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.mov': 'video/quicktime',
+    '.webm': 'video/webm'
+  }
+
+  function resolveMediaFile(file) {
+    if (!file) return null
+    let mime = String(file.type || '').split(';')[0].trim().toLowerCase()
+    if (!mime || mime === 'application/octet-stream') {
+      const m = String(file.name || '').toLowerCase().match(/(\.[a-z0-9]+)$/)
+      if (m && EXT_TO_MIME[m[1]]) mime = EXT_TO_MIME[m[1]]
+    }
+    if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
+      return { kind: 'image', mimeType: mime, maxBytes: MAX_IMAGE_BYTES, maxMb: 15, defaultName: 'screenshot.png' }
+    }
+    if (/^video\/(mp4|quicktime|webm|x-m4v)$/i.test(mime)) {
+      return { kind: 'video', mimeType: mime, maxBytes: MAX_VIDEO_BYTES, maxMb: 50, defaultName: 'clip.mp4' }
+    }
+    return null
+  }
+
+  function findClipboardMediaFile(clipboardData) {
+    const items = [...(clipboardData?.items || [])]
+    const mediaItem = items.find(it => it.type && (it.type.startsWith('image/') || it.type.startsWith('video/')))
+    if (mediaItem) {
+      const file = mediaItem.getAsFile()
+      if (file) return file
+    }
+    const files = [...(clipboardData?.files || [])]
+    return files.find(f => !!resolveMediaFile(f) || /^(image|video)\//i.test(f.type || '')) || null
+  }
+
+  async function uploadMediaBytes(file) {
+    const uploader = kin.uploadAttachment || kin.uploadImage
+    if (!file || !uploader) return null
+    const info = resolveMediaFile(file)
+    if (!info) {
+      toast('Choose a PNG, JPEG, WebP, GIF image or MP4, MOV, WebM video.')
       return null
     }
-    if (file.size > 15 * 1024 * 1024) {
-      toast('Image is too large (max 15 MB).')
+    if (file.size > info.maxBytes) {
+      toast(`${info.kind === 'video' ? 'Video' : 'Image'} is too large (max ${info.maxMb} MB).`)
       return null
     }
     let result
     if (window.__KIN_REMOTE__) {
-      result = await kin.uploadImage({ blob: file, mimeType: file.type, filename: file.name || 'screenshot.png' })
+      result = await uploader({ blob: file, mimeType: info.mimeType, filename: file.name || info.defaultName })
     } else {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      result = await kin.uploadImage({ bytes, mimeType: file.type, filename: file.name || 'screenshot.png' })
+      result = await uploader({ bytes, mimeType: info.mimeType, filename: file.name || info.defaultName })
     }
-    return result?.path || null
+    return result?.path ? { path: result.path, kind: result.kind || info.kind } : null
   }
 
-  async function uploadImageFile(file, textarea) {
-    if (!file || !kin.uploadImage) return
-    setStatus('Uploading image to PC…', 'info')
+  async function uploadMediaFile(file, textarea) {
+    if (!file || !(kin.uploadAttachment || kin.uploadImage)) return
+    const info = resolveMediaFile(file)
+    if (!info) {
+      toast('Choose a PNG, JPEG, WebP, GIF image or MP4, MOV, WebM video.')
+      return
+    }
+    if (file.size > info.maxBytes) {
+      toast(`${info.kind === 'video' ? 'Video' : 'Image'} is too large (max ${info.maxMb} MB).`)
+      return
+    }
+    const label = info.kind === 'video' ? 'video' : 'image'
+    const capLabel = info.kind === 'video' ? 'Video' : 'Image'
+    setStatus(`Uploading ${label} to PC…`, 'info')
     try {
-      const savedPath = await uploadImageBytes(file)
-      if (!savedPath) return
+      const saved = await uploadMediaBytes(file)
+      if (!saved?.path) return
       if (textarea) {
-        const token = /\s/.test(savedPath) ? `"${savedPath}"` : savedPath
+        const token = /\s/.test(saved.path) ? `"${saved.path}"` : saved.path
         textarea.value = joinText(textarea.value, token)
         if (textarea === targetTextarea) baseText = textarea.value
         textarea.dispatchEvent(new Event('input', { bubbles: true }))
         textarea.focus()
-        setStatus('Image attached', 'ok')
-        toast('Image saved on PC and path inserted')
+        setStatus(`${capLabel} attached`, 'ok')
+        toast(`${capLabel} saved on PC and path inserted`)
       }
     } catch (err) {
       setStatus('Upload error: ' + (err.message || err), 'warn')
-      toast(err.message || 'Image upload failed.')
+      toast(err.message || `${capLabel} upload failed.`)
     }
   }
 
-  async function uploadImageToTerminal(file, workspaceObj = null, paneId = null) {
+  async function uploadMediaToTerminal(file, workspaceObj = null, paneId = null) {
     const w = workspaceObj || (typeof team !== 'undefined' ? team : null)
     const id = Number.isInteger(paneId) ? paneId : w?.slots?.[w.active]
     if (!w || id == null || !w.alive?.[id]) {
       toast('Open a running terminal pane first.')
       return false
     }
-    toast('Uploading image to PC…')
+    const info = resolveMediaFile(file)
+    if (!info) {
+      toast('Choose a PNG, JPEG, WebP, GIF image or MP4, MOV, WebM video.')
+      return false
+    }
+    if (file.size > info.maxBytes) {
+      toast(`${info.kind === 'video' ? 'Video' : 'Image'} is too large (max ${info.maxMb} MB).`)
+      return false
+    }
+    const label = info.kind === 'video' ? 'video' : 'image'
+    const capLabel = info.kind === 'video' ? 'Video' : 'Image'
+    toast(`Uploading ${label} to PC…`)
     try {
-      const savedPath = await uploadImageBytes(file)
-      if (!savedPath) return false
-      const token = (/\s/.test(savedPath) ? `"${savedPath}"` : savedPath) + ' '
+      const saved = await uploadMediaBytes(file)
+      if (!saved?.path) return false
+      const token = (/\s/.test(saved.path) ? `"${saved.path}"` : saved.path) + ' '
       const sent = kin.input(w.id, id, token)
-      if (sent && typeof sent.catch === 'function') sent.catch(err => toast(err.message || 'Could not send image path.'))
+      if (sent && typeof sent.catch === 'function') sent.catch(err => toast(err.message || `Could not send ${label} path.`))
       const slot = w.slots.indexOf(id)
       if (slot !== -1 && typeof focusPane === 'function') focusPane(slot)
-      toast(`Attached image to ${sessionName(w, id)}`)
+      toast(`Attached ${label} to ${sessionName(w, id)}`)
       return true
     } catch (err) {
-      toast(err.message || 'Image upload failed.')
+      toast(err.message || `${capLabel} upload failed.`)
       return false
     }
   }
 
   let globalFileInput = null
-  function pickImageForActivePane() {
+  function pickMediaForActivePane() {
     if (!team || team.slots[team.active] == null) {
       toast('Open a running terminal pane first.')
       return
@@ -670,13 +736,13 @@
       globalFileInput = document.createElement('input')
       globalFileInput.type = 'file'
       globalFileInput.id = 'globalImageInput'
-      globalFileInput.accept = 'image/png,image/jpeg,image/webp,image/gif'
+      globalFileInput.accept = MEDIA_ACCEPT
       globalFileInput.hidden = true
       document.body.append(globalFileInput)
       globalFileInput.onchange = () => {
         const file = globalFileInput.files?.[0]
         globalFileInput.value = ''
-        if (file) uploadImageToTerminal(file)
+        if (file) uploadMediaToTerminal(file)
       }
     }
     globalFileInput.click()
@@ -702,8 +768,8 @@
       <textarea id="voiceInput" rows="2" placeholder="Speak or type your prompt for the focused terminal… (Enter sends, Shift+Enter adds a newline)"></textarea>
       <div class="voiceFooter">
         <button type="button" class="plain voiceMicBtn" id="voiceToggleMic">${icon('mic')}<span>Start mic</span></button>
-        <button type="button" class="plain voiceAttachBtn" id="voiceAttachBtn" title="Attach screenshot or image for agent">${icon('image')}</button>
-        <input type="file" id="voiceFileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <button type="button" class="plain voiceAttachBtn" id="voiceAttachBtn" title="Attach image or small video for agent">${icon('image')}</button>
+        <input type="file" id="voiceFileInput" accept="${MEDIA_ACCEPT}" hidden>
         <select id="voiceEngineSelect" class="voiceEngineSelect" aria-label="Voice engine" title="Voice recognition engine">
           <option value="auto">Auto engine</option>
           <option value="whisper">Local Whisper</option>
@@ -751,16 +817,13 @@
     fileInput.onchange = () => {
       const file = fileInput.files?.[0]
       fileInput.value = ''
-      if (file) uploadImageFile(file, input)
+      if (file) uploadMediaFile(file, input)
     }
     input.addEventListener('paste', event => {
-      const items = [...(event.clipboardData?.items || [])]
-      const imgItem = items.find(it => it.type && it.type.startsWith('image/'))
-      if (!imgItem) return
-      const file = imgItem.getAsFile()
+      const file = findClipboardMediaFile(event.clipboardData)
       if (!file) return
       event.preventDefault()
-      uploadImageFile(file, input)
+      uploadMediaFile(file, input)
     })
     dock.querySelector('#voiceEngineSelect').onchange = event => {
       preferredEngine = event.target.value
@@ -874,9 +937,15 @@
       return false
     },
     refreshStatus: refreshWhisperStatus,
-    uploadImageFile,
-    uploadImageToTerminal,
-    pickImageForActivePane,
+    MEDIA_ACCEPT,
+    isSupportedMediaFile: file => !!resolveMediaFile(file),
+    findClipboardMediaFile,
+    uploadMediaFile,
+    uploadMediaToTerminal,
+    pickMediaForActivePane,
+    uploadImageFile: uploadMediaFile,
+    uploadImageToTerminal: uploadMediaToTerminal,
+    pickImageForActivePane: pickMediaForActivePane,
     onFocusChange: () => updateUiState(),
     onLeaveWorkspace: () => {
       whisperSessionId++

@@ -25,6 +25,129 @@ const projectName = dir => String(dir || '').split(/[\\/]/).filter(Boolean).pop(
 const sessionLabel = (w, id) => (w.providers[id] || 'Session') + ' · ' + (id + 1)
 const isAgentProvider = name => !/^(PowerShell|Command Prompt|PowerShell 7)$/i.test(name || '')
 const hasTools = (w, id) => !!(w.connected && /^(codex(?: · .*)?|claude|agy)$/.test(w.providers[id] || ''))
+const BOX_DRAWING_RE = /[│┃╭╮╰╯─━┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬]/g
+const NUMBERED_OPTION_RE = /^\s*(?:[❯›>•▸*]\s*)?(\d+)[\.\)]\s+\S/
+const SELECTED_OPTION_RE = /^\s*[❯›>•▸]\s*(?:\d+[\.\)]\s+)?\S/
+
+function getScreenTailLines(headless, maxLines = 16) {
+  const buf = headless?.buffer?.active
+  if (!buf) return []
+  const lines = []
+  const rows = headless.rows || 24
+  const startRow = Math.min(buf.length - 1, Math.max(0, buf.baseY + rows - 1))
+  const minRow = Math.max(0, buf.baseY)
+  for (let y = startRow; y >= minRow && lines.length < maxLines; y--) {
+    const line = buf.getLine(y)?.translateToString(true)?.trim()
+    if (line) lines.push(line)
+  }
+  lines.reverse()
+  return lines
+}
+
+function cleanPromptLine(line) {
+  return String(line || '').replace(BOX_DRAWING_RE, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function summarizePromptLine(lines, fallback) {
+  const isFooter = s => /^(?:press\s+)?enter to\b|^esc(?:ape)? to\b|^↑\/?↓/i.test(s)
+  const isOption = s => NUMBERED_OPTION_RE.test(s) || SELECTED_OPTION_RE.test(s)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const cleaned = cleanPromptLine(lines[i])
+    if (!cleaned || cleaned.length < 6 || isFooter(cleaned) || isOption(cleaned)) continue
+    if (/\?\s*$/.test(cleaned)) return cleaned.slice(0, 120)
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const cleaned = cleanPromptLine(lines[i])
+    if (!cleaned || cleaned.length < 6 || isFooter(cleaned) || isOption(cleaned)) continue
+    if (/\b(?:permission|approval|proceed|allow|approve|confirm|select|choose|waiting for|needs your)\b/i.test(cleaned)) {
+      return cleaned.slice(0, 120)
+    }
+  }
+  return fallback
+}
+
+function detectInputRequest(rawLines) {
+  if (!Array.isArray(rawLines) || !rawLines.length) return null
+  const lines = rawLines.map(cleanPromptLine).filter(Boolean)
+  if (!lines.length) return null
+  const text = lines.join('\n')
+  const tailLines = lines.slice(-6)
+  const tailText = tailLines.join('\n')
+  const lastTwo = lines.slice(-2).join('\n')
+
+  const hasEnterHint = /\b(?:press\s+)?enter to (?:confirm|select|submit|choose|continue|proceed|approve)\b/i.test(text)
+  const hasEscCancel = /\besc(?:ape)? to (?:cancel|deny|reject|dismiss|abort)\b/i.test(text)
+  const hasNavHint = /\b(?:↑\/?↓|up\/down|arrow keys)\s+to\s+(?:navigate|select|move|choose)\b/i.test(text)
+  const hasInteractiveFooter = hasEnterHint || hasEscCancel || hasNavHint
+
+  const numberedNums = new Set()
+  let hasSelectedOption = false
+  for (const l of lines) {
+    const numMatch = l.match(NUMBERED_OPTION_RE)
+    if (numMatch) numberedNums.add(Number(numMatch[1]))
+    if (SELECTED_OPTION_RE.test(l)) hasSelectedOption = true
+  }
+  const hasNumberedMenu = numberedNums.has(1) && numberedNums.has(2)
+
+  // 1. Permission / execution approval prompts (Claude Code, Codex, Antigravity, Gemini CLI)
+  const hasExplicitApprovalQ =
+    /\bdo you want to (?:proceed|make this edit|create|run|overwrite|delete|allow|continue)\b/i.test(text) ||
+    /\bwould you like to (?:run the following|make the following|proceed|allow|approve|continue|apply)\b/i.test(text) ||
+    /\b(?:run this command|apply this change|allow execution|allow network access|run outside (?:the )?sandbox)\s*\?/i.test(text) ||
+    /\b(?:permission|approval)\s+required\b/i.test(tailText) ||
+    /\bneeds your (?:permission|approval)\b/i.test(tailText)
+
+  const hasAgentApprovalOptions =
+    /\byes,\s*(?:allow|proceed|and don['’]t ask again|and bypass permissions|manually approve|clear context|always allow)\b/i.test(text) ||
+    /\bno,\s*and tell (?:codex|claude|gemini|antigravity|agy) what to do differently\b/i.test(text) ||
+    (/\ballow (?:once|for this session|always)\b/i.test(text) && /\b(?:deny|reject|cancel|don['’]t allow|esc(?:ape)? to|enter to|no\b)/i.test(text)) ||
+    (/\b(?:approve|allow)\s+(?:this\s+)?(?:command|tool|edit|patch|change|action|execution|request|access)\b/i.test(text) && (hasInteractiveFooter || hasNumberedMenu || hasSelectedOption))
+
+  if (hasExplicitApprovalQ || hasAgentApprovalOptions) {
+    return {
+      reason: 'permission',
+      summary: summarizePromptLine(lines, 'Permission or approval requested')
+    }
+  }
+
+  // 2. Interactive choice / multiple-choice selectors
+  const hasChoiceChrome =
+    /\b(?:space to (?:select|toggle)|type (?:something|your own answer)|submit answers?|ready to code\?)\b/i.test(text)
+  if ((hasInteractiveFooter && (hasNumberedMenu || hasSelectedOption || hasChoiceChrome)) ||
+      (hasNumberedMenu && hasSelectedOption && /\?\s*$/m.test(text))) {
+    return {
+      reason: 'choice',
+      summary: summarizePromptLine(lines, 'Waiting for you to choose an option')
+    }
+  }
+
+  // 3. Direct user input / yes-no CLI confirmation at the bottom of the screen
+  if (/\bwaiting for (?:your )?(?:input|approval|confirmation|permission|response|answer)\b/i.test(tailText) ||
+      /\bneeds your input\b/i.test(tailText) ||
+      /(?:^|\s)(?:\[y\/n\]|\(y\/n\)|\[yes\/no\]|\(yes\/no\))\s*[:?]?\s*$/im.test(lastTwo)) {
+    return {
+      reason: 'input',
+      summary: summarizePromptLine(tailLines, 'Waiting for your input')
+    }
+  }
+
+  return null
+}
+
+function classifyOscAttention(message) {
+  const clean = String(message || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return null
+  if (/\b(?:permission|approval|approve|allow|confirm|confirmation|authorize|sandbox)\b/i.test(clean)) {
+    return { reason: 'permission', summary: clean.slice(0, 120) }
+  }
+  if (/\b(?:choose|select|option|question)\b/i.test(clean)) {
+    return { reason: 'choice', summary: clean.slice(0, 120) }
+  }
+  if (/\b(?:input|waiting for (?:user|you|response)|action required|needs your)\b/i.test(clean)) {
+    return { reason: 'input', summary: clean.slice(0, 120) }
+  }
+  return null
+}
 
 function workspaceDirectory(folder) {
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw Error('Choose a directory.')
@@ -62,7 +185,8 @@ function createWorkspaceHost({
   quickShellMap = null,
   idleQuietMs = 4500,
   minWorkMs = 6000,
-  minWorkBytes = 320
+  minWorkBytes = 320,
+  attentionQuietMs = 750
 } = {}) {
   const emitter = new EventEmitter()
   const commands = commandMap || providers()
@@ -155,6 +279,7 @@ function createWorkspaceHost({
       startedAt: w.startedAt,
       paneStartedAt: w.paneStartedAt.slice(),
       busyUntil: w.busyUntil.slice(),
+      attention: w.attention.map(a => a ? { reason: a.reason, summary: a.summary, at: a.at } : null),
       branches: w.branches.slice(),
       limits: w.limits.slice(),
       dims,
@@ -300,6 +425,76 @@ function createWorkspaceHost({
     }
   }
 
+  function setPaneAttention(w, id, match, source = 'screen') {
+    if (!w || !w.alive[id] || !match) return false
+    const rec = w.terminals.get(id)
+    if (!rec) return false
+    const now = Date.now()
+    const signature = `${match.reason}:${match.summary}`
+    if (rec.acknowledgedSig && rec.acknowledgedSig === signature && (now - (rec.acknowledgedAt || 0) < 15000) && !w.lastInputEnter[id]) {
+      return false
+    }
+    const prev = w.attention[id]
+    if (prev && prev.signature === signature) return false
+    w.attention[id] = { reason: match.reason, summary: match.summary, at: now, signature, source }
+    w.busyUntil[id] = 0
+    rec.workStartAt = 0
+    rec.workLastAt = 0
+    rec.workBytes = 0
+    emitState('attention', w.workspace)
+    emitter.emit('agent:alert', {
+      kind: 'attention',
+      reason: match.reason,
+      summary: match.summary,
+      workspace: w.workspace,
+      id,
+      project: w.kind === 'terminal' ? (w.shellName || 'Terminal') : projectName(w.cwd),
+      session: sessionLabel(w, id),
+      provider: w.providers[id] || '',
+      at: now
+    })
+    return true
+  }
+
+  function clearPaneAttention(w, id, { acknowledged = false } = {}) {
+    if (!w) return false
+    const prev = w.attention[id]
+    const rec = w.terminals.get(id)
+    if (acknowledged && prev && rec) {
+      rec.acknowledgedSig = prev.signature
+      rec.acknowledgedAt = Date.now()
+    } else if (!acknowledged && rec) {
+      rec.acknowledgedSig = ''
+      rec.acknowledgedAt = 0
+    }
+    if (!prev) return false
+    w.attention[id] = null
+    emitState('attention-cleared', w.workspace)
+    return true
+  }
+
+  function evaluatePaneAttention(w, id) {
+    if (!w || !w.alive[id] || !isAgentProvider(w.providers[id])) return
+    const rec = w.terminals.get(id)
+    if (!rec) return
+    const now = Date.now()
+    if (now - (w.paneStartedAt[id] || w.startedAt || 0) < 2500) return
+    const lines = getScreenTailLines(rec.headless, 16)
+    const match = detectInputRequest(lines)
+    if (match) {
+      setPaneAttention(w, id, match, 'screen')
+    } else if (w.attention[id]) {
+      // Keep an OSC-triggered attention briefly if screen hasn't settled yet, otherwise clear stale prompt state
+      const prev = w.attention[id]
+      if (prev.source !== 'osc' || now - prev.at > 2000) {
+        clearPaneAttention(w, id)
+      }
+    } else if (rec.acknowledgedSig) {
+      rec.acknowledgedSig = ''
+      rec.acknowledgedAt = 0
+    }
+  }
+
   function markWorking(w, id, duration = 2600, bytes = 0) {
     if (!w || !w.alive[id]) return
     const now = Date.now()
@@ -356,7 +551,11 @@ function createWorkspaceHost({
       paused: false,
       queue: '',
       timer: null,
-      oscBuffer: ''
+      attentionTimer: null,
+      oscBuffer: '',
+      oscNotifyBuffer: '',
+      acknowledgedSig: '',
+      acknowledgedAt: 0
     }
     w.terminals.set(id, rec)
     w.alive[id] = true
@@ -365,6 +564,7 @@ function createWorkspaceHost({
     w.lastInputAt[id] = 0
     w.lastInputEnter[id] = false
     w.busyUntil[id] = 0
+    w.attention[id] = null
 
     function extractOsc9Directory(chunk) {
       // Track OSC 9;9;<cwd> emitted by our PowerShell prompt even when no renderer is open.
@@ -386,6 +586,37 @@ function createWorkspaceHost({
       }
     }
 
+    function extractOscAttention(chunk) {
+      if (!isAgentProvider(w.providers[id])) return
+      if (!chunk.includes('\x1b]') && !rec.oscNotifyBuffer) return
+      const combined = rec.oscNotifyBuffer + chunk
+      rec.oscNotifyBuffer = ''
+      const regex = /\x1b\](?:(777);notify;([^\x07\x1b]*)|(9);(?![49];)([^\x07\x1b]*)|(99);[^\x07\x1b;]*;([^\x07\x1b]*))(?:\x07|\x1b\\)/g
+      let match
+      let lastEnd = 0
+      while ((match = regex.exec(combined))) {
+        lastEnd = regex.lastIndex
+        const payload = (match[2] || match[4] || match[6] || '').replace(/;/g, ' ')
+        const detected = classifyOscAttention(payload)
+        if (detected) setPaneAttention(w, id, detected, 'osc')
+      }
+      const tail = combined.slice(lastEnd)
+      const partialIdx = tail.lastIndexOf('\x1b]')
+      if (partialIdx !== -1 && tail.length - partialIdx < 512) {
+        rec.oscNotifyBuffer = tail.slice(partialIdx)
+      }
+    }
+
+    function scheduleAttentionCheck() {
+      if (!isAgentProvider(w.providers[id])) return
+      clearTimeout(rec.attentionTimer)
+      rec.attentionTimer = setTimeout(() => {
+        rec.attentionTimer = null
+        if (w.terminals.get(id) === rec) evaluatePaneAttention(w, id)
+      }, attentionQuietMs)
+      rec.attentionTimer.unref?.()
+    }
+
     function flush() {
       rec.timer = null
       if (w.terminals.get(id) === rec && rec.queue) {
@@ -399,7 +630,13 @@ function createWorkspaceHost({
         }
         try { rec.headless.write(data) } catch {}
         extractOsc9Directory(data)
-        if (isWorkOutput(w, id, data)) markWorking(w, id, 2600, data.length)
+        extractOscAttention(data)
+        if (isWorkOutput(w, id, data)) {
+          markWorking(w, id, 2600, data.length)
+          scheduleAttentionCheck()
+        } else if (w.attention[id] && data.trim()) {
+          scheduleAttentionCheck()
+        }
         emitter.emit('pty:data', { workspace: w.workspace, id, data })
       } else {
         rec.queue = ''
@@ -417,6 +654,7 @@ function createWorkspaceHost({
 
     ptyTerm.onExit(({ exitCode }) => {
       clearTimeout(rec.timer)
+      clearTimeout(rec.attentionTimer)
       if (w.terminals.get(id) !== rec) return
       flush()
       try { rec.connection?.close() } catch {}
@@ -427,6 +665,7 @@ function createWorkspaceHost({
       w.alive[id] = false
       w.exitCodes[id] = exitCode
       w.busyUntil[id] = 0
+      w.attention[id] = null
       emitter.emit('pty:exit', { workspace: w.workspace, id, exitCode })
       emitState('exit', w.workspace)
     })
@@ -468,6 +707,7 @@ function createWorkspaceHost({
 
   function disposeTermRecord(rec) {
     clearTimeout(rec.timer)
+    clearTimeout(rec.attentionTimer)
     try { rec.connection?.close() } catch {}
     rec.connection = null
     try { rec.pty.kill() } catch {}
@@ -517,6 +757,7 @@ function createWorkspaceHost({
       lastInputAt: [],
       lastInputEnter: [],
       busyUntil: [],
+      attention: [],
       branches: [],
       limits: [],
       terminals: new Map()
@@ -564,6 +805,7 @@ function createWorkspaceHost({
       lastInputAt: [],
       lastInputEnter: [],
       busyUntil: [],
+      attention: [],
       branches: [],
       limits: [],
       terminals: new Map()
@@ -610,6 +852,7 @@ function createWorkspaceHost({
     }
     w.alive[sessionId] = false
     w.busyUntil[sessionId] = 0
+    w.attention[sessionId] = null
     if (closeSlot) {
       const slotIdx = w.slots.indexOf(sessionId)
       let removed = false
@@ -662,6 +905,7 @@ function createWorkspaceHost({
     if (!rec) return false
     w.lastInputAt[sessionId] = Date.now()
     w.lastInputEnter[sessionId] = /[\r\n]/.test(data)
+    if (w.attention[sessionId]) clearPaneAttention(w, sessionId, { acknowledged: true })
     if (clientId && !rec.controllerId) rec.controllerId = clientId
     try {
       rec.pty.write(data)
@@ -863,4 +1107,4 @@ function createWorkspaceHost({
   }
 }
 
-module.exports = { createWorkspaceHost, workspaceDirectory, LAYOUT_PANES }
+module.exports = { createWorkspaceHost, workspaceDirectory, LAYOUT_PANES, detectInputRequest, classifyOscAttention }

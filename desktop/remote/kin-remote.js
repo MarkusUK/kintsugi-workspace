@@ -443,12 +443,13 @@ if ('serviceWorker' in navigator) {
     voiceChanged: listen('voice:changed'),
     gitStatus: workspace => api('/api/git/status', 'POST', { workspace }),
     gitDiff: (workspace, relPath, options = {}) => api('/api/git/diff', 'POST', { workspace, path: relPath, ...options }),
-    uploadImage: async ({ blob, mimeType, filename = 'screenshot.png' }) => {
+    uploadImage: async ({ blob, mimeType, filename = 'attachment' }) => {
+      const resolvedMime = mimeType || blob?.type || 'image/png'
       const res = await fetch('/api/attachments/upload', {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
-          'Content-Type': mimeType || blob?.type || 'image/png',
+          'Content-Type': resolvedMime,
           'X-File-Name': encodeURIComponent(filename)
         },
         body: blob
@@ -458,8 +459,11 @@ if ('serviceWorker' in navigator) {
         throw Error('Session expired. Pair this device again.')
       }
       const body = await res.json().catch(() => null)
-      if (!res.ok) throw Error(body?.error || `Image upload failed (${res.status})`)
+      if (!res.ok) throw Error(body?.error || `Attachment upload failed (${res.status})`)
       return body
+    },
+    uploadAttachment: async ({ blob, mimeType, filename = 'attachment' }) => {
+      return window.kin.uploadImage({ blob, mimeType, filename })
     },
     onToast: listen('app:toast'),
     onAlert: listen('agent:alert'),

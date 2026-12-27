@@ -11,11 +11,11 @@ const WebSocket = require('ws')
 
 const { createStore } = require('../desktop/store')
 const { createRemoteAuth } = require('../desktop/remote-auth')
-const { createWorkspaceHost } = require('../desktop/workspace-host')
+const { createWorkspaceHost, detectInputRequest, classifyOscAttention } = require('../desktop/workspace-host')
 const { createRemoteServer } = require('../desktop/remote-server')
 const { createWhisperService } = require('../desktop/whisper-service')
 const { getGitStatus, getGitFileDiff } = require('../desktop/git-diff')
-const { saveImageAttachment, MAX_IMAGE_BYTES } = require('../desktop/attachments')
+const { saveAttachment, saveImageAttachment, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } = require('../desktop/attachments')
 const { detectServeForPort, getTailscaleStatus, configureTailscaleServe } = require('../desktop/tailscale')
 const { call: mcpCall } = require('../log/workspace')
 
@@ -425,6 +425,124 @@ test('workspace host emits agent:alert once when sustained work transitions to i
   assert.equal(alerts[0].session, 'claude · 1')
 })
 
+test('detectInputRequest identifies Claude, Codex, and choice prompts without false positives', () => {
+  const claudePerm = detectInputRequest([
+    'Bash command',
+    '  git push origin main',
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. Yes, and don\'t ask again for git push',
+    '  3. No',
+    'Esc to cancel'
+  ])
+  assert.equal(claudePerm?.reason, 'permission')
+  assert.match(claudePerm.summary, /Do you want to proceed/i)
+
+  const codexPerm = detectInputRequest([
+    'Would you like to run the following command?',
+    '  $ npm test',
+    '› 1. Yes, proceed',
+    '  2. Yes, and don\'t ask again for commands that start with npm',
+    '  3. No, and tell Codex what to do differently',
+    'Press enter to confirm or esc to cancel'
+  ])
+  assert.equal(codexPerm?.reason, 'permission')
+
+  const choicePrompt = detectInputRequest([
+    'Which database driver should we configure?',
+    '❯ 1. PostgreSQL (Recommended)',
+    '  2. SQLite',
+    '  3. Other',
+    '↑/↓ to navigate · Enter to select · Esc to cancel'
+  ])
+  assert.equal(choicePrompt?.reason, 'choice')
+
+  const ynPrompt = detectInputRequest([
+    'About to delete 3 stale branches.',
+    'Continue? [y/N]'
+  ])
+  assert.equal(ynPrompt?.reason, 'input')
+
+  // Normal status bars and agent prose must NOT false-positive
+  assert.equal(detectInputRequest([
+    'I updated the middleware to allow CORS requests and proceed cleanly.',
+    '❯ ',
+    '? for shortcuts · esc to interrupt · 64% context left'
+  ]), null)
+
+  assert.equal(classifyOscAttention('Claude needs your permission to run Bash')?.reason, 'permission')
+  assert.equal(classifyOscAttention('Waiting for user input')?.reason, 'input')
+  assert.equal(classifyOscAttention('Build completed successfully'), null)
+})
+
+test('workspace host raises attention on permission prompts, clears on user input, and avoids arrow-key spam', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'project')
+  fs.mkdirSync(repoDir)
+  const fakePty = createFakePtyFactory()
+  const store = createStore(path.join(dir, 'store.json'))
+  const host = createWorkspaceHost({
+    store,
+    spawnPty: fakePty.spawn,
+    idleQuietMs: 220,
+    minWorkMs: 120,
+    minWorkBytes: 10,
+    attentionQuietMs: 80
+  })
+  t.after(() => host.stopAll())
+
+  const alerts = []
+  const states = []
+  host.on('agent:alert', a => alerts.push(a))
+  host.on('state', s => states.push(s))
+
+  const started = host.startWorkspace({ folder: repoDir, team: ['codex'], connected: true, layout: 'single' })
+  host.getWorkspace(started.workspace).paneStartedAt[0] = Date.now() - 5000
+
+  // Agent shows a Codex execution approval prompt
+  fakePty.spawned[0].emitData(
+    'Would you like to run the following command?\r\n' +
+    '  $ git status\r\n' +
+    '› 1. Yes, proceed\r\n' +
+    '  2. No, and tell Codex what to do differently\r\n' +
+    'Press enter to confirm or esc to cancel\r\n'
+  )
+  await new Promise(r => setTimeout(r, 180))
+
+  const snap1 = host.serializeWorkspace(started.workspace)
+  assert.equal(snap1.attention[0]?.reason, 'permission')
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].kind, 'attention')
+  assert.equal(alerts[0].reason, 'permission')
+
+  // User presses Down arrow to navigate menu: clears attention and does NOT re-spam alert on redraw
+  host.writeInput(started.workspace, 0, '\x1b[B')
+  assert.equal(host.serializeWorkspace(started.workspace).attention[0], null)
+  fakePty.spawned[0].emitData(
+    '\x1b[2J\x1b[H' +
+    'Would you like to run the following command?\r\n' +
+    '  $ git status\r\n' +
+    '  1. Yes, proceed\r\n' +
+    '› 2. No, and tell Codex what to do differently\r\n' +
+    'Press enter to confirm or esc to cancel\r\n'
+  )
+  await new Promise(r => setTimeout(r, 180))
+  assert.equal(alerts.length, 1)
+
+  // User confirms and agent moves on to normal output, then receives an OSC 777 permission alert
+  host.writeInput(started.workspace, 0, '\r')
+  fakePty.spawned[0].emitData('\x1b[2J\x1b[HRunning tests now...\r\nAll green.\r\n')
+  await new Promise(r => setTimeout(r, 180))
+  assert.equal(host.serializeWorkspace(started.workspace).attention[0], null)
+
+  fakePty.spawned[0].emitData('\x1b]777;notify;Codex;Approval required to write file\x07')
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(host.serializeWorkspace(started.workspace).attention[0]?.reason, 'permission')
+  assert.equal(alerts.filter(a => a.kind === 'attention').length, 2)
+  assert.ok(states.some(s => s.reason === 'attention'))
+  assert.ok(states.some(s => s.reason === 'attention-cleared'))
+})
+
 function initTempGitRepo(repoDir) {
   fs.mkdirSync(repoDir, { recursive: true })
   const git = args => execFileSync('git', args, { cwd: repoDir, stdio: 'pipe', windowsHide: true })
@@ -461,19 +579,47 @@ test('git-diff reads status, diffs tracked and untracked files, and blocks trave
   await assert.rejects(() => getGitFileDiff(repoDir, '../outside.txt'), /inside the workspace repository/)
 })
 
-test('attachments saves valid images and validates MIME type and size', t => {
+test('attachments saves valid images and small videos and validates MIME type, magic bytes, and size', t => {
   const dir = tempDir(t)
   const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
-  const saved = saveImageAttachment(pngHeader, { mimeType: 'image/png', filename: 'Bug Shot!.png', dataDir: dir })
+  const saved = saveAttachment(pngHeader, { mimeType: 'image/png', filename: 'Bug Shot!.png', dataDir: dir })
   assert.equal(saved.ok, true)
+  assert.equal(saved.kind, 'image')
   assert.ok(fs.existsSync(saved.path))
   assert.equal(saved.size, pngHeader.length)
   assert.match(saved.name, /Bug-Shot.*\.png$/)
 
+  const mp4Header = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00])
+  const savedMp4 = saveAttachment(mp4Header, { mimeType: 'video/mp4; codecs="avc1.42E01E"', filename: 'Repro Clip!.mp4', dataDir: dir })
+  assert.equal(savedMp4.ok, true)
+  assert.equal(savedMp4.kind, 'video')
+  assert.ok(fs.existsSync(savedMp4.path))
+  assert.match(savedMp4.name, /Repro-Clip.*\.mp4$/)
+
+  const movHeader = Buffer.from([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00])
+  const savedMov = saveAttachment(movHeader, { mimeType: 'video/quicktime', filename: 'iphone-screen.mov', dataDir: dir })
+  assert.equal(savedMov.kind, 'video')
+  assert.match(savedMov.name, /iphone-screen.*\.mov$/)
+
+  const legacyMov = Buffer.from([0x00, 0x00, 0x00, 0x10, 0x6d, 0x6f, 0x6f, 0x76, 0, 0, 0, 0])
+  const savedLegacyMov = saveAttachment(legacyMov, { mimeType: 'video/quicktime', dataDir: dir })
+  assert.match(savedLegacyMov.name, /clip-.*\.mov$/)
+
+  const webmHeader = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01])
+  const savedWebm = saveAttachment(webmHeader, { mimeType: 'video/webm', filename: 'demo.webm', dataDir: dir })
+  assert.equal(savedWebm.kind, 'video')
+  assert.match(savedWebm.name, /demo-.*\.webm$/)
+
   assert.throws(() => saveImageAttachment(Buffer.alloc(0), { mimeType: 'image/png', dataDir: dir }), /Empty image/)
-  assert.throws(() => saveImageAttachment(pngHeader, { mimeType: 'application/pdf', dataDir: dir }), /Unsupported image type/)
+  assert.throws(() => saveAttachment(Buffer.alloc(0), { mimeType: 'video/mp4', dataDir: dir }), /Empty video/)
+  assert.throws(() => saveImageAttachment(pngHeader, { mimeType: 'application/pdf', dataDir: dir }), /Unsupported file type/)
   assert.throws(() => saveImageAttachment(Buffer.from('NOT_A_PNG_AT_ALL'), { mimeType: 'image/png', dataDir: dir }), /Invalid image file content/)
-  assert.throws(() => saveImageAttachment(Buffer.alloc(MAX_IMAGE_BYTES + 1), { mimeType: 'image/png', dataDir: dir }), /too large/)
+  assert.throws(() => saveAttachment(Buffer.from('NOT_A_VIDEO_AT_ALL'), { mimeType: 'video/mp4', dataDir: dir }), /Invalid video file content/)
+  // Cross-kind spoofing is rejected
+  assert.throws(() => saveAttachment(pngHeader, { mimeType: 'video/mp4', dataDir: dir }), /Invalid video file content/)
+  assert.throws(() => saveAttachment(mp4Header, { mimeType: 'image/png', dataDir: dir }), /Invalid image file content/)
+  assert.throws(() => saveImageAttachment(Buffer.alloc(MAX_IMAGE_BYTES + 1), { mimeType: 'image/png', dataDir: dir }), /Image is too large/)
+  assert.throws(() => saveAttachment(Buffer.alloc(MAX_VIDEO_BYTES + 1), { mimeType: 'video/mp4', dataDir: dir }), /Video is too large/)
 })
 
 test('remote git endpoints, image upload, and last-session snapshot persist cleanly', async t => {
@@ -552,7 +698,41 @@ test('remote git endpoints, image upload, and last-session snapshot persist clea
   assert.equal(uploadRes.status, 200)
   const uploadBody = await uploadRes.json()
   assert.equal(uploadBody.ok, true)
+  assert.equal(uploadBody.kind, 'image')
   assert.ok(fs.existsSync(uploadBody.path))
+
+  const videoUploadRes = await fetch(baseUrl + '/api/attachments/upload', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'video/mp4', 'X-File-Name': encodeURIComponent('bug-repro.mp4') },
+    body: Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0])
+  })
+  assert.equal(videoUploadRes.status, 200)
+  const videoUploadBody = await videoUploadRes.json()
+  assert.equal(videoUploadBody.ok, true)
+  assert.equal(videoUploadBody.kind, 'video')
+  assert.match(videoUploadBody.name, /\.mp4$/)
+  assert.ok(fs.existsSync(videoUploadBody.path))
+
+  const movUploadRes = await fetch(baseUrl + '/api/attachments/upload', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'video/quicktime', 'X-File-Name': encodeURIComponent('screen.mov') },
+    body: Buffer.from([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0, 0, 0, 0])
+  })
+  assert.equal(movUploadRes.status, 200)
+  const movUploadBody = await movUploadRes.json()
+  assert.equal(movUploadBody.kind, 'video')
+  assert.match(movUploadBody.name, /\.mov$/)
+  assert.ok(fs.existsSync(movUploadBody.path))
+
+  // Oversize image rejected cleanly with 413
+  const tooBigImgRes = await fetch(baseUrl + '/api/attachments/upload', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'image/png', 'X-File-Name': 'huge.png' },
+    body: Buffer.alloc(MAX_IMAGE_BYTES + 16)
+  })
+  assert.equal(tooBigImgRes.status, 413)
+  const tooBigImgBody = await tooBigImgRes.json()
+  assert.match(tooBigImgBody.error, /Image is too large/)
 
   // Last session snapshot survives stopping all workspaces (simulating PC reboot)
   host.stopAll()

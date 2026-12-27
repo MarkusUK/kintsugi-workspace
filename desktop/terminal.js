@@ -122,7 +122,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row barTools">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('attachImage','image','Attach screenshot or image (or Ctrl+V / drag onto pane)')}${isTerm?'':tool('gitDiff','code','Git status & diff')}<span class="barDivider" aria-hidden="true"></span>${tool('alerts','bell','Agent alerts')}${tool('workspaceMore','more','Workspace menu')}</div></div>`
+    <div class="row barTools">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('attachImage','image','Attach image or small video (or Ctrl+V / drag onto pane)')}${isTerm?'':tool('gitDiff','code','Git status & diff')}<span class="barDivider" aria-hidden="true"></span>${tool('alerts','bell','Agent alerts')}${tool('workspaceMore','more','Workspace menu')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
   if(!w)return
@@ -135,28 +135,50 @@ function renderPaneQuickSwitch(w=team){
   box.innerHTML=w.slots.map((id,slot)=>{
     const name=w.providers[id]||'Pane '+(slot+1)
     const active=slot===w.zoom
-    const busy=w.alive[id]&&(w.busyUntil?.[id]||0)>now
+    const attn=w.alive[id]?w.attention?.[id]:null
+    const busy=!attn&&w.alive[id]&&(w.busyUntil?.[id]||0)>now
     const awaiting=w.messages.filter(m=>m.to===id&&!m.agentRead).length
     const label=(slot+1)+' · '+name
-    const title='Switch maximised view to '+sessionName(w,id)+(awaiting?' · '+awaiting+' awaiting message'+(awaiting===1?'':'s'):'')+(busy?' · Working':'')
-    return `<button type="button" class="panePill${active?' active':''}${busy?' working':''}" data-action="zoomTo:${slot}" aria-pressed="${active}" title="${h(title)}">`+
-      `<span class="pillLabel">${h(label)}</span>${awaiting?`<span class="pillMail" aria-hidden="true">${awaiting}</span>`:''}<i class="pillDot${w.alive[id]?' live':''}" aria-hidden="true"></i></button>`
+    const attnText=attn?` · ${attn.reason==='permission'?'Needs permission':attn.reason==='choice'?'Needs a choice':'Needs input'}`:''
+    const title='Switch maximised view to '+sessionName(w,id)+attnText+(awaiting?' · '+awaiting+' awaiting message'+(awaiting===1?'':'s'):'')+(busy?' · Working':'')
+    return `<button type="button" class="panePill${active?' active':''}${attn?' needsAttention':busy?' working':''}" data-action="zoomTo:${slot}" aria-pressed="${active}" title="${h(title)}">`+
+      `<span class="pillLabel">${h(label)}</span>${attn?'<span class="pillAttn" aria-hidden="true">!</span>':''}${awaiting?`<span class="pillMail" aria-hidden="true">${awaiting}</span>`:''}<i class="pillDot${w.alive[id]?' live':''}" aria-hidden="true"></i></button>`
   }).join('')+tool('unzoom','small','Restore split view (Esc)')
 }
 function isWorkspaceWorking(w,now=Date.now()){
   return !!w&&w.alive.some((live,id)=>live&&(w.busyUntil?.[id]||0)>now)
 }
+function isWorkspaceNeedingAttention(w){
+  return !!w&&w.alive.some((live,id)=>live&&!!w.attention?.[id])
+}
+function workspaceAttentionNote(w){
+  if(!w)return ''
+  const parts=[]
+  w.alive.forEach((live,id)=>{
+    const a=live?w.attention?.[id]:null
+    if(!a)return
+    const verb=a.reason==='permission'?'needs permission':a.reason==='choice'?'needs a choice':'needs input'
+    parts.push(`${sessionName(w,id)} ${verb}`)
+  })
+  return parts.join(', ')
+}
 function updateTabActivity(w){
   const tab=work.querySelector(`.workspaceTab[data-workspace-id="${w.id}"]`)
   if(!tab)return
-  tab.classList.toggle('working',!!w.working)
+  const attn=isWorkspaceNeedingAttention(w)
+  const working=!attn&&!!w.working
+  tab.classList.toggle('needsAttention',attn)
+  tab.classList.toggle('working',working)
   const busy=tab.querySelector('.tabBusy')
-  if(busy)busy.hidden=!w.working
+  if(busy)busy.hidden=!working
+  const attnEl=tab.querySelector('.tabAttention')
+  if(attnEl)attnEl.hidden=!attn
   const count=w.alive.filter(Boolean).length
   const isTerm=w.kind==='terminal'
   const label=tab.querySelector('.tabLabel')?.textContent||''
   const trigger=tab.querySelector('.tabSelect')||tab
-  trigger.title=(isTerm?label+' · '+w.cwd:w.cwd)+(w.working?' · Working':'')+(count?' · '+count+' running':' · exited')
+  const attnNote=attn?' · '+workspaceAttentionNote(w):''
+  trigger.title=(isTerm?label+' · '+w.cwd:w.cwd)+attnNote+(working?' · Working':'')+(count?' · '+count+' running':' · exited')
 }
 function syncWorkspaceActivity(w){
   if(!w)return
@@ -218,8 +240,9 @@ function renderWorkspaceTabs(activeW=team){
     const isTerm=t.kind==='terminal'
     const current=t===activeW
     const count=t.alive.filter(Boolean).length
-    const working=isWorkspaceWorking(t)
-    t.working=working
+    const attn=isWorkspaceNeedingAttention(t)
+    const working=!attn&&isWorkspaceWorking(t)
+    t.working=isWorkspaceWorking(t)
     let label
     if(isTerm){
       const n=(termCounts.get(t.shellName)||0)+1
@@ -230,12 +253,14 @@ function renderWorkspaceTabs(activeW=team){
       const dup=all.some(o=>o!==t&&o.kind!=='terminal'&&projectName(o.cwd)===name)
       label=dup?name+' · '+(t.cwd.split(/[\\/]/).at(-2)||t.cwd):name
     }
-    const cls='workspaceTab'+(isTerm?' terminalTab':'')+(current?' active':'')+(working?' working':'')
-    const tip=(isTerm?label+' · '+t.cwd:t.cwd)+(working?' · Working':'')+(count?' · '+count+' running':' · exited')
+    const cls='workspaceTab'+(isTerm?' terminalTab':'')+(current?' active':'')+(attn?' needsAttention':working?' working':'')
+    const attnNote=attn?' · '+workspaceAttentionNote(t):''
+    const tip=(isTerm?label+' · '+t.cwd:t.cwd)+attnNote+(working?' · Working':'')+(count?' · '+count+' running':' · exited')
     const closeTitle=isTerm?'Close '+label:'Stop '+label
     return `<div class="${cls}" data-workspace-id="${t.id}">`+
       `<button type="button" role="tab" aria-selected="${current}" class="tabSelect" data-action="resume:${t.id}" title="${h(tip)}">`+
       `${icon(isTerm?'terminal':'desk')}<span class="tabLabel">${h(label)}</span>`+
+      `<span class="tabAttention"${attn?'':' hidden'} aria-label="Input needed">!</span>`+
       `<span class="tabBusy"${working?'':' hidden'} aria-label="Working"><i></i><i></i><i></i></span>`+
       `<i class="tabDot${count?' live':''}" aria-hidden="true"></i></button>`+
       `<button type="button" class="tabClose" data-action="stop:${t.id}" title="${h(closeTitle)}" aria-label="${h(closeTitle)}">${icon('close')}</button></div>`
@@ -248,7 +273,7 @@ async function startQuickTerminal(shellName='PowerShell'){
   const shell=quickShellNames.includes(shellName)?shellName:quickShellNames[0]||'PowerShell'
   const now=Date.now()
   const w={id:++serial,kind:'terminal',layout:'single',shellName:shell,connected:false,providers:[shell],paneNames:['Terminal'],slots:[0],boxes:[],alive:[true],terms:[],fits:[],
-    limits:[],branches:[],observers:[],pending:[[]],active:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:[now],lastInputAt:[0],lastInputEnter:[false],busyUntil:[0],working:false,busyTimer:null,root:document.createElement('div')}
+    limits:[],branches:[],observers:[],pending:[[]],active:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:[now],lastInputAt:[0],lastInputEnter:[false],busyUntil:[0],attention:[null],working:false,busyTimer:null,root:document.createElement('div')}
   starting=w
   let result
   try{result=await kin.quickTerminal(w.id,shell)}
@@ -334,7 +359,7 @@ async function startTeam(values){
   const providers=paneNames.map((_,i)=>values['pane'+i])
   const now=Date.now()
   const w={id:++serial,kind:'workspace',layout,twoPaneLayout:layout==='stacked'?'stacked':'columns',connected:!!values.connected,resume:!!values.resume,providers,paneNames,slots:providers.map((_,i)=>i),boxes:[],alive:providers.map(()=>true),terms:[],fits:[],
-    limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:providers.map(()=>now),lastInputAt:providers.map(()=>0),lastInputEnter:providers.map(()=>false),busyUntil:providers.map(()=>0),working:false,busyTimer:null,root:document.createElement('div')}
+    limits:[],branches:[],observers:[],pending:providers.map(()=>[]),active:layout==='trio'?1:0,zoom:-1,messages:[],startedAt:now,paneStartedAt:providers.map(()=>now),lastInputAt:providers.map(()=>0),lastInputEnter:providers.map(()=>false),busyUntil:providers.map(()=>0),attention:providers.map(()=>null),working:false,busyTimer:null,root:document.createElement('div')}
   // A shell may produce output before the launch IPC returns.
   starting=w
   let result
@@ -427,6 +452,12 @@ function installTerminal(workspace,i,box){
       workspace.lastInputEnter??=[]
       workspace.lastInputAt[i]=Date.now()
       workspace.lastInputEnter[i]=/[\r\n]/.test(chunk)
+      if(workspace.attention?.[i]){
+        workspace.attention[i]=null
+        updateTabActivity(workspace)
+        updateStrips(workspace)
+        refreshWorkspaceIndicators()
+      }
       kin.input(workspace.id,i,chunk)
     })
     term.attachCustomKeyEventHandler(e=>{
@@ -503,11 +534,9 @@ function installTerminal(workspace,i,box){
     box.addEventListener('paste',event=>{
       event.preventDefault()
       event.stopImmediatePropagation()
-      const items=[...(event.clipboardData?.items||[])]
-      const imgItem=items.find(it=>it.type&&it.type.startsWith('image/'))
-      if(imgItem){
-        const file=imgItem.getAsFile()
-        if(file)window.kinVoice?.uploadImageToTerminal?.(file,workspace,i)
+      const file=window.kinVoice?.findClipboardMediaFile?.(event.clipboardData)
+      if(file){
+        window.kinVoice?.uploadMediaToTerminal?.(file,workspace,i)
         return
       }
       pasteText(event.clipboardData?.getData('text/plain'))
@@ -518,7 +547,7 @@ function installTerminal(workspace,i,box){
       if(!hasFiles(event.dataTransfer))return
       event.preventDefault()
       dragDepth++
-      box.dataset.dropLabel=`Drop image to attach to ${sessionName(workspace,i)}`
+      box.dataset.dropLabel=`Drop image or video to attach to ${sessionName(workspace,i)}`
       box.classList.add('dropImageTarget')
     })
     box.addEventListener('dragover',event=>{
@@ -535,11 +564,11 @@ function installTerminal(workspace,i,box){
       dragDepth=0
       box.classList.remove('dropImageTarget')
       const files=[...(event.dataTransfer?.files||[])]
-      const img=files.find(f=>/^image\/(png|jpeg|jpg|webp|gif)$/i.test(f.type||''))
-      if(!img)return
+      const media=files.find(f=>window.kinVoice?.isSupportedMediaFile?.(f)||/^(image|video)\//i.test(f.type||''))
+      if(!media)return
       event.preventDefault()
       event.stopPropagation()
-      window.kinVoice?.uploadImageToTerminal?.(img,workspace,i)
+      window.kinVoice?.uploadMediaToTerminal?.(media,workspace,i)
     })
     const observer=new ResizeObserver(()=>{
       if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)return
@@ -640,7 +669,20 @@ function updateStrips(w){
       button.title='Switch session · '+name
       button.setAttribute('aria-expanded',String(slot===menuSlot&&w===team))
     }
-    pane.querySelector('.state').textContent=w.alive[id]?'Running':'Exited'
+    const attn=w.alive[id]?w.attention?.[id]:null
+    pane.classList.toggle('needsAttention',!!attn)
+    const stateEl=pane.querySelector('.state')
+    if(stateEl){
+      if(attn){
+        stateEl.textContent=attn.reason==='permission'?'Approve?':attn.reason==='choice'?'Choose':'Input needed'
+        stateEl.classList.add('isAttention')
+        stateEl.title=attn.summary||'Agent is waiting for your input'
+      }else{
+        stateEl.textContent=w.alive[id]?'Running':'Exited'
+        stateEl.classList.remove('isAttention')
+        stateEl.title=''
+      }
+    }
     const inboxBtn=pane.querySelector('.paneInbox')
     if(inboxBtn){
       const incoming=w.messages.filter(m=>m.to===id)
@@ -1488,6 +1530,7 @@ kin.exit(({workspace,id,exitCode})=>{
   if(!w)return
   w.alive[id]=false
   if(w.busyUntil)w.busyUntil[id]=0
+  if(w.attention)w.attention[id]=null
   syncWorkspaceActivity(w)
   const status=w.root.querySelector(`[data-pane="${w.slots.indexOf(id)}"] .state`)
   updateStrips(w)
@@ -1553,6 +1596,7 @@ function attachRemoteWorkspace(remote){
     lastInputAt:remote.providers.map(()=>0),
     lastInputEnter:remote.providers.map(()=>false),
     busyUntil:remote.busyUntil?remote.busyUntil.slice():[],
+    attention:Array.isArray(remote.attention)?remote.attention.map(a=>a?{...a}:null):[],
     working:false,
     busyTimer:null,
     dims:remote.dims||{},
@@ -1594,10 +1638,14 @@ function syncWorkspacesFromHost(list){
     w.controllers=remote.controllers||w.controllers||{}
     if(Array.isArray(remote.messages))w.messages=remote.messages.map(m=>({...m}))
     if(Array.isArray(remote.busyUntil))w.busyUntil=remote.busyUntil.slice()
+    const prevAttnKey=JSON.stringify(w.attention||[])
+    if(Array.isArray(remote.attention))w.attention=remote.attention.map(a=>a?{...a}:null)
+    const attnChanged=JSON.stringify(w.attention||[])!==prevAttnKey
     if(Array.isArray(remote.branches)&&remote.branches.length)w.branches=remote.branches.slice()
     if(Array.isArray(remote.limits)&&remote.limits.length)w.limits=remote.limits.slice()
     if(w.mutatingSession!=null){
       updateStrips(w)
+      if(attnChanged)updateTabActivity(w)
       syncWorkspaceActivity(w)
       continue
     }
@@ -1629,6 +1677,10 @@ function syncWorkspacesFromHost(list){
     }
     if(w===team&&!work.hidden)ensureWorkspaceTerminals(w)
     updateStrips(w)
+    if(attnChanged){
+      updateTabActivity(w)
+      structureChanged=true
+    }
     syncWorkspaceActivity(w)
   }
   for(const [id,w] of [...teams.entries()]){

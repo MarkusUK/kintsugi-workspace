@@ -448,12 +448,12 @@ handle('remote:tailscaleOff', async () => {
 handle('voice:status', () => whisper.status())
 handle('voice:config', patch => whisper.updateConfig(patch))
 handle('voice:install', () => whisper.install())
-handle('voice:transcribe', async ({ bytes, mimeType, prompt, language } = {}) => {
+handle('voice:transcribe', async ({ bytes, mimeType, prompt, language, preview = false } = {}) => {
   const buf = Buffer.isBuffer(bytes) ? bytes
     : bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     : typeof bytes === 'string' ? Buffer.from(bytes, 'base64')
     : Buffer.alloc(0)
-  return whisper.transcribe(buf, { mimeType, prompt, language })
+  return whisper.transcribe(buf, { mimeType, prompt, language, preview: preview === true })
 })
 
 handle('background:change', (key, value) => {

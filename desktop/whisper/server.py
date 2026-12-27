@@ -2,9 +2,11 @@
 """
 Local faster-whisper HTTP server for Kintsugi Workspace.
 Binds strictly to 127.0.0.1, auto-configures Windows CUDA 12 DLL paths,
-and transcribes WebM/Opus, MP4/AAC, OGG, and WAV audio clips on GPU (or CPU fallback).
+decodes 16kHz PCM WAV natively via Python wave+numpy (bypassing PyAV metadata_errors),
+and supports fast live preview (?preview=1) alongside full beam-5 transcription.
 """
 import argparse
+import io
 import json
 import os
 import sys
@@ -12,6 +14,7 @@ import sysconfig
 import tempfile
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -49,6 +52,7 @@ def inject_windows_cuda_dlls():
 inject_windows_cuda_dlls()
 
 try:
+    import numpy as np
     from faster_whisper import WhisperModel
 except Exception as import_err:
     sys.stderr.write(f"faster-whisper import failed: {import_err}\n")
@@ -76,7 +80,6 @@ class ModelState:
             self.loading = True
             self.error = ""
             try:
-                attempts = []
                 if self.device_pref == "cpu":
                     attempts = [("cpu", "int8")]
                 elif self.device_pref == "cuda":
@@ -98,6 +101,29 @@ class ModelState:
                 raise RuntimeError(self.error)
             finally:
                 self.loading = False
+
+
+def decode_wav_to_float32_16k(raw_bytes: bytes):
+    """Decode standard PCM WAV directly via stdlib wave + numpy (zero PyAV / FFmpeg dependency)."""
+    with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        framerate = wf.getframerate()
+        frames = wf.readframes(wf.getnframes())
+    if sampwidth == 2:
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sampwidth == 4:
+        audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported WAV sample width: {sampwidth}")
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    if framerate != 16000 and len(audio) > 0:
+        target_len = max(1, int(round(len(audio) * 16000.0 / framerate)))
+        x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+        audio = np.interp(x_new, x_old, audio).astype(np.float32)
+    return audio
 
 
 def extension_for_mime(mime: str) -> str:
@@ -174,24 +200,39 @@ def make_handler(state: ModelState):
             qs = parse_qs(parsed.query)
             prompt = (qs.get("prompt", [""])[0] or self.headers.get("X-Voice-Prompt", "")).strip()[:800]
             lang = (qs.get("language", [""])[0] or self.headers.get("X-Voice-Lang", "")).strip()
+            is_preview = qs.get("preview", ["0"])[0] == "1" or self.headers.get("X-Voice-Preview", "") == "1"
             if lang and "-" in lang:
                 lang = lang.split("-", 1)[0].lower()
             if lang == "auto":
                 lang = ""
-            mime = self.headers.get("Content-Type", "audio/webm")
-            suffix = extension_for_mime(mime)
+            mime = self.headers.get("Content-Type", "audio/wav")
 
             tmp_path = None
             t0 = time.perf_counter()
             try:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    tmp.write(audio_bytes)
-                    tmp_path = tmp.name
+                is_wav = len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE"
+                if is_wav or "wav" in mime.lower():
+                    audio_input = decode_wav_to_float32_16k(audio_bytes)
+                    if len(audio_input) < 1600:
+                        self.send_json(200, {
+                            "ok": True, "text": "", "language": lang or "",
+                            "durationMs": 0, "device": state.active_device,
+                            "computeType": state.compute_type, "model": state.model_name,
+                            "preview": is_preview
+                        })
+                        return
+                else:
+                    suffix = extension_for_mime(mime)
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                        tmp.write(audio_bytes)
+                        tmp_path = tmp.name
+                    audio_input = tmp_path
 
                 model = state.ensure_loaded()
                 with state.transcribe_lock:
                     kwargs = {
-                        "beam_size": 5,
+                        "beam_size": 1 if is_preview else 5,
+                        "best_of": 1 if is_preview else 5,
                         "vad_filter": True,
                         "vad_parameters": {"min_silence_duration_ms": 350},
                         "condition_on_previous_text": False,
@@ -200,7 +241,7 @@ def make_handler(state: ModelState):
                         kwargs["initial_prompt"] = prompt
                     if lang and len(lang) in (2, 3):
                         kwargs["language"] = lang
-                    segments, info = model.transcribe(tmp_path, **kwargs)
+                    segments, info = model.transcribe(audio_input, **kwargs)
                     text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -212,6 +253,7 @@ def make_handler(state: ModelState):
                     "device": state.active_device,
                     "computeType": state.compute_type,
                     "model": state.model_name,
+                    "preview": is_preview,
                 })
             except Exception as exc:
                 self.send_json(500, {"ok": False, "error": str(exc)})

@@ -485,12 +485,13 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
       if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
         if (!whisper) return sendJson(res, 400, { error: 'Local Whisper is unavailable on this host.' })
         const buf = await readRawBody(req, 20 * 1024 * 1024)
-        const mimeType = String(req.headers['content-type'] || 'audio/webm')
+        const mimeType = String(req.headers['content-type'] || 'audio/wav')
         const rawPrompt = String(req.headers['x-voice-prompt'] || '')
         let prompt = rawPrompt
         try { prompt = decodeURIComponent(rawPrompt) } catch {}
         const language = String(req.headers['x-voice-lang'] || '')
-        const result = await whisper.transcribe(buf, { mimeType, prompt, language })
+        const preview = req.headers['x-voice-preview'] === '1'
+        const result = await whisper.transcribe(buf, { mimeType, prompt, language, preview })
         return sendJson(res, 200, result)
       }
 

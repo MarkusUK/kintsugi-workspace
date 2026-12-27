@@ -327,6 +327,17 @@
       })
       return
     }
+    if (event.target.name === 'accent' && event.target.closest('#remoteAppearanceForm')) {
+      const form = event.target.closest('#remoteAppearanceForm')
+      const hostLabel = form.elements.hostLabel.value
+      const accent = event.target.value
+      kin.remoteAppearance({ hostLabel, accent }).then(next => {
+        remoteState = next
+        paintRemotePanel()
+        toast(`Remote theme switched to ${next.theme?.name || next.accent}`)
+      }).catch(report)
+      return
+    }
     if (event.target.id === 'remoteEnabledToggle') {
       const input = event.target
       input.disabled = true

@@ -545,4 +545,4 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .accentSwatch{display:inline-flex!important;align-items:center;gap:6px;margin:0!important;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:#1c1a17;color:var(--text);font-size:12px;cursor:pointer}
 .accentSwatch input{display:none}
 .accentSwatch i{width:10px;height:10px;border-radius:50%;flex:none}
-.accentSwatch.active,.accentSwatch:has(input:checked){border-color:var(--accent);background:var(--chip);color:var(--accent);font-weight:600}
+.accentSwatch:has(input:checked){border-color:var(--accent);background:var(--chip);color:var(--accent);font-weight:600}

@@ -4,13 +4,22 @@
   const SHIFT_ENTER = '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_'
   const isElectronDesktop = !window.__KIN_REMOTE__
   const isIOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || '')
+  const TARGET_RATE = 16000
 
   let recognition = null
-  let mediaRecorder = null
   let mediaStream = null
-  let audioChunks = []
+  let audioCtx = null
+  let audioSource = null
+  let audioProcessor = null
+  let audioMute = null
+  let pcmChunks = []
+  let pcmTotalSamples = 0
+  let lastPreviewSamples = 0
+  let previewTimer = null
+  let previewInflight = false
   let recTimer = null
   let recStartedAt = 0
+  let whisperSessionId = 0
 
   let listening = false
   let transcribing = false
@@ -27,6 +36,54 @@
   let lastResultCount = 0
   let autoSend = localStorage.getItem('kin.voiceAutoSend') === 'true'
   let dock = null
+
+  function downsampleTo16k(input, inputRate) {
+    if (inputRate === TARGET_RATE) return new Float32Array(input)
+    const ratio = inputRate / TARGET_RATE
+    const outLen = Math.max(1, Math.round(input.length / ratio))
+    const out = new Float32Array(outLen)
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio)
+      const end = Math.min(input.length, Math.floor((i + 1) * ratio))
+      let sum = 0
+      let count = 0
+      for (let j = start; j < end; j++) {
+        sum += input[j]
+        count++
+      }
+      out[i] = count ? sum / count : input[Math.min(start, input.length - 1)]
+    }
+    return out
+  }
+
+  function encodeWav16k(chunks, totalSamples) {
+    const dataBytes = totalSamples * 2
+    const buf = new ArrayBuffer(44 + dataBytes)
+    const view = new DataView(buf)
+    const writeStr = (offset, s) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)) }
+    writeStr(0, 'RIFF')
+    view.setUint32(4, 36 + dataBytes, true)
+    writeStr(8, 'WAVE')
+    writeStr(12, 'fmt ')
+    view.setUint32(16, 16, true) // PCM header size
+    view.setUint16(20, 1, true)  // PCM format
+    view.setUint16(22, 1, true)  // mono
+    view.setUint32(24, TARGET_RATE, true)
+    view.setUint32(28, TARGET_RATE * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true) // 16-bit
+    writeStr(36, 'data')
+    view.setUint32(40, dataBytes, true)
+    let offset = 44
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length; i++) {
+        const s = Math.max(-1, Math.min(1, chunk[i]))
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+        offset += 2
+      }
+    }
+    return new Uint8Array(buf)
+  }
 
   function activeTarget() {
     if (!team) return null
@@ -155,20 +212,21 @@
     window.dispatchEvent(new CustomEvent('kin:voice-state', { detail: { listening, transcribing, mode: activeMode } }))
   }
 
-  function pickRecorderMime() {
-    if (typeof MediaRecorder === 'undefined') return ''
-    const candidates = [
-      'audio/webm;codecs=opus',
-      'audio/webm',
-      'audio/mp4',
-      'audio/ogg;codecs=opus'
-    ]
-    return candidates.find(m => MediaRecorder.isTypeSupported?.(m)) || ''
-  }
-
-  function cleanupMediaStream() {
+  function cleanupAudioGraph() {
     clearInterval(recTimer)
+    clearInterval(previewTimer)
     recTimer = null
+    previewTimer = null
+    try { audioProcessor?.disconnect() } catch {}
+    try { audioSource?.disconnect() } catch {}
+    try { audioMute?.disconnect() } catch {}
+    audioProcessor = null
+    audioSource = null
+    audioMute = null
+    if (audioCtx) {
+      try { audioCtx.close() } catch {}
+      audioCtx = null
+    }
     if (mediaStream) {
       for (const track of mediaStream.getTracks()) {
         try { track.stop() } catch {}
@@ -177,139 +235,172 @@
     }
   }
 
+  async function sendWavToWhisper(wavBytes, preview = false) {
+    if (window.__KIN_REMOTE__) {
+      const blob = new Blob([wavBytes], { type: 'audio/wav' })
+      return kin.voiceTranscribe({
+        blob,
+        mimeType: 'audio/wav',
+        prompt: buildCodingPrompt(),
+        language: navigator.language || '',
+        preview
+      })
+    }
+    return kin.voiceTranscribe({
+      bytes: wavBytes,
+      mimeType: 'audio/wav',
+      prompt: buildCodingPrompt(),
+      language: navigator.language || '',
+      preview
+    })
+  }
+
+  async function runWhisperLivePreview(sessionId) {
+    if (!listening || activeMode !== 'whisper' || previewInflight || sessionId !== whisperSessionId) return
+    // Wait until at least ~0.5s of new audio has arrived since the previous preview
+    if (pcmTotalSamples < TARGET_RATE * 0.6 || pcmTotalSamples - lastPreviewSamples < TARGET_RATE * 0.5) return
+    const snapshotChunks = pcmChunks.slice()
+    const snapshotSamples = pcmTotalSamples
+    lastPreviewSamples = snapshotSamples
+    previewInflight = true
+    try {
+      const wav = encodeWav16k(snapshotChunks, snapshotSamples)
+      const result = await sendWavToWhisper(wav, true)
+      if (!listening || sessionId !== whisperSessionId) return
+      const text = String(result?.text || '').trim()
+      if (text && targetTextarea) {
+        finalTranscript = text
+        interimTranscript = ''
+        syncTextareaFromTranscript()
+      }
+    } catch {
+      // Non-fatal during live preview; final pass will report any persistent error
+    } finally {
+      previewInflight = false
+    }
+  }
+
   async function startWhisperRecording(textarea) {
     targetTextarea = textarea
     baseText = textarea ? textarea.value : ''
+    finalTranscript = ''
+    interimTranscript = ''
     activeMode = 'whisper'
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext
+    if (!navigator.mediaDevices?.getUserMedia || !AudioContextCtor) {
       setStatus('Microphone recording is unavailable in this browser.', 'warn')
       return false
     }
     try {
       mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
       })
-    } catch (err) {
+    } catch {
       setStatus('Microphone access blocked — allow mic permission to record.', 'warn')
       toast('Allow microphone access to use Local Whisper.')
       return false
     }
 
-    const mimeType = pickRecorderMime()
-    audioChunks = []
+    pcmChunks = []
+    pcmTotalSamples = 0
+    lastPreviewSamples = 0
+    previewInflight = false
+    const sessionId = ++whisperSessionId
+
     try {
-      mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream)
-    } catch {
-      mediaRecorder = new MediaRecorder(mediaStream)
-    }
-    const chosenMime = mediaRecorder.mimeType || mimeType || 'audio/webm'
-
-    const rec = mediaRecorder
-    rec.ondataavailable = event => {
-      if (event.data && event.data.size > 0) audioChunks.push(event.data)
-    }
-
-    rec.onstop = async () => {
-      const shouldSendAfter = rec._submitAfter === true
-      const forceSubmit = rec._forceSubmit === true
-      const submitEnter = rec._submitEnter !== false
-      const canceled = rec._canceled === true
-      cleanupMediaStream()
-      listening = false
-      if (mediaRecorder === rec) mediaRecorder = null
-      if (canceled || !audioChunks.length) {
-        updateUiState()
-        return
+      audioCtx = new AudioContextCtor()
+      if (audioCtx.state === 'suspended') await audioCtx.resume()
+      audioSource = audioCtx.createMediaStreamSource(mediaStream)
+      audioProcessor = audioCtx.createScriptProcessor(4096, 1, 1)
+      audioMute = audioCtx.createGain()
+      audioMute.gain.value = 0
+      const inputRate = audioCtx.sampleRate || 48000
+      audioProcessor.onaudioprocess = event => {
+        if (!listening || sessionId !== whisperSessionId) return
+        const input = event.inputBuffer.getChannelData(0)
+        const down = downsampleTo16k(input, inputRate)
+        pcmChunks.push(down)
+        pcmTotalSamples += down.length
       }
-      const blob = new Blob(audioChunks, { type: chosenMime })
-      audioChunks = []
-      if (blob.size < 400) {
-        setStatus('Recording too short — hold or speak a bit longer.', 'info')
-        updateUiState()
-        return
-      }
-      transcribing = true
-      setStatus('Transcribing on local GPU Whisper…', 'info')
+      audioSource.connect(audioProcessor)
+      audioProcessor.connect(audioMute)
+      audioMute.connect(audioCtx.destination)
+    } catch (err) {
+      cleanupAudioGraph()
+      setStatus('Could not start audio capture: ' + (err.message || err), 'warn')
       updateUiState()
-      try {
-        let result
-        if (window.__KIN_REMOTE__) {
-          result = await kin.voiceTranscribe({
-            blob,
-            mimeType: chosenMime,
-            prompt: buildCodingPrompt(),
-            language: navigator.language || ''
-          })
-        } else {
-          const buf = new Uint8Array(await blob.arrayBuffer())
-          result = await kin.voiceTranscribe({
-            bytes: buf,
-            mimeType: chosenMime,
-            prompt: buildCodingPrompt(),
-            language: navigator.language || ''
-          })
-        }
-        const text = String(result?.text || '').trim()
-        if (!text) {
-          setStatus('No speech detected — try speaking again.', 'info')
-        } else if (targetTextarea) {
-          targetTextarea.value = joinText(baseText, text)
-          baseText = targetTextarea.value
-          targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
-          targetTextarea.scrollTop = targetTextarea.scrollHeight
-          const ms = result.durationMs ? ` (${(result.durationMs / 1000).toFixed(1)}s${result.device ? ' · ' + result.device : ''})` : ''
-          setStatus('Transcribed' + ms, 'ok')
-          if ((forceSubmit || shouldSendAfter || autoSend) && targetTextarea.value.trim()) {
-            if (sendTextToActivePane(targetTextarea.value.trim(), submitEnter)) {
-              targetTextarea.value = ''
-              baseText = ''
-              targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
-              setStatus((submitEnter ? 'Sent to terminal' : 'Inserted into terminal') + ms, 'ok')
-              if (forceSubmit && !submitEnter) closeDock()
-            }
-          }
-        }
-      } catch (err) {
-        setStatus('Whisper error: ' + (err.message || err), 'warn')
-        toast(err.message || 'Whisper transcription failed.')
-      } finally {
-        transcribing = false
-        updateUiState()
-      }
+      return false
     }
 
     listening = true
     recStartedAt = Date.now()
-    mediaRecorder.start(250)
     const tick = () => {
       const sec = Math.floor((Date.now() - recStartedAt) / 1000)
       const mm = Math.floor(sec / 60)
       const ss = String(sec % 60).padStart(2, '0')
-      setStatus(`Recording (Whisper) · ${mm}:${ss} — tap Stop to transcribe`, 'live')
+      setStatus(`Listening (4090 Whisper) · ${mm}:${ss}`, 'live')
     }
     tick()
     recTimer = setInterval(tick, 500)
+    // Stream live GPU transcription previews every 1.6s as you talk!
+    previewTimer = setInterval(() => { runWhisperLivePreview(sessionId) }, 1600)
     updateUiState()
     return true
   }
 
-  function stopWhisperRecording(shouldAutoSend = false, cancel = false, forceSubmit = false, submitEnter = true) {
-    if (!mediaRecorder) {
-      cleanupMediaStream()
-      listening = false
+  async function stopWhisperRecording(shouldAutoSend = false, cancel = false, forceSubmit = false, submitEnter = true) {
+    const capturedChunks = pcmChunks.slice()
+    const capturedSamples = pcmTotalSamples
+    whisperSessionId++
+    cleanupAudioGraph()
+    pcmChunks = []
+    pcmTotalSamples = 0
+    lastPreviewSamples = 0
+    listening = false
+
+    if (cancel || capturedSamples < TARGET_RATE * 0.15) {
+      if (!cancel && targetTextarea && targetTextarea.value.trim() && (forceSubmit || (shouldAutoSend && autoSend))) {
+        if (sendTextToActivePane(targetTextarea.value.trim(), submitEnter)) {
+          clearInputState()
+          setStatus(submitEnter ? 'Sent to terminal' : 'Inserted into terminal', 'ok')
+        }
+      }
       updateUiState()
       return
     }
-    mediaRecorder._submitAfter = shouldAutoSend && autoSend
-    mediaRecorder._forceSubmit = forceSubmit
-    mediaRecorder._submitEnter = submitEnter
-    mediaRecorder._canceled = cancel
+
+    transcribing = true
+    setStatus('Finalizing on local GPU Whisper…', 'info')
+    updateUiState()
     try {
-      if (mediaRecorder.state !== 'inactive') mediaRecorder.stop()
-    } catch {
-      cleanupMediaStream()
-      listening = false
-      mediaRecorder = null
+      const wav = encodeWav16k(capturedChunks, capturedSamples)
+      const result = await sendWavToWhisper(wav, false)
+      const text = String(result?.text || '').trim()
+      if (!text && !finalTranscript.trim()) {
+        setStatus('No speech detected — try speaking again.', 'info')
+      } else if (targetTextarea) {
+        const finalText = text || finalTranscript.trim()
+        targetTextarea.value = joinText(baseText, finalText)
+        baseText = targetTextarea.value
+        finalTranscript = ''
+        interimTranscript = ''
+        targetTextarea.dispatchEvent(new Event('input', { bubbles: true }))
+        targetTextarea.scrollTop = targetTextarea.scrollHeight
+        const ms = result?.durationMs ? ` (${(result.durationMs / 1000).toFixed(1)}s${result.device ? ' · ' + result.device : ''})` : ''
+        setStatus('Transcribed' + ms, 'ok')
+        if ((forceSubmit || (shouldAutoSend && autoSend)) && targetTextarea.value.trim()) {
+          if (sendTextToActivePane(targetTextarea.value.trim(), submitEnter)) {
+            clearInputState()
+            setStatus((submitEnter ? 'Sent to terminal' : 'Inserted into terminal') + ms, 'ok')
+            if (forceSubmit && !submitEnter) closeDock()
+          }
+        }
+      }
+    } catch (err) {
+      setStatus('Whisper error: ' + (err.message || err), 'warn')
+      toast(err.message || 'Whisper transcription failed.')
+    } finally {
+      transcribing = false
       updateUiState()
     }
   }
@@ -331,7 +422,7 @@
   }
 
   function stopListening(shouldAutoSend = false, cancel = false) {
-    if (activeMode === 'whisper' && mediaRecorder) {
+    if (activeMode === 'whisper' && audioCtx) {
       stopWhisperRecording(shouldAutoSend, cancel)
     } else {
       stopBrowserRecognition(shouldAutoSend)
@@ -346,8 +437,11 @@
     baseText = ''
     finalTranscript = ''
     interimTranscript = ''
-    // Skip any earlier continuous Web Speech API results so cleared text NEVER comes back!
+    // Reset both continuous Browser Speech offset AND live Whisper PCM buffer so cleared text NEVER returns!
     resultStartIndex = lastResultCount
+    pcmChunks = []
+    pcmTotalSamples = 0
+    lastPreviewSamples = 0
   }
 
   function startBrowserRecognition(textarea) {
@@ -559,8 +653,7 @@
     const input = dock?.querySelector('#voiceInput')
     if (!input) return
     targetTextarea = input
-    if (listening && activeMode === 'whisper' && mediaRecorder) {
-      // Stop recording, transcribe on 4090, and immediately send (or type) the resulting text!
+    if (listening && activeMode === 'whisper' && audioCtx) {
       stopWhisperRecording(false, false, true, submit)
       return
     }
@@ -637,7 +730,7 @@
     clear: clearInputState,
     stop: () => stopListening(false),
     stopAndSend: () => {
-      if (listening && activeMode === 'whisper' && mediaRecorder) {
+      if (listening && activeMode === 'whisper' && audioCtx) {
         stopWhisperRecording(false, false, true, true)
         return true
       }

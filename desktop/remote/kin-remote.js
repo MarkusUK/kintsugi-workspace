@@ -46,30 +46,32 @@ if ('serviceWorker' in navigator) {
       }
     }
     const t = remoteHostInfo.theme || {}
-    const root = document.documentElement
-    root.dataset.remoteAccent = remoteHostInfo.accent || 'jade'
-    if (t.accent) {
-      root.style.setProperty('--accent', t.accent)
-      root.style.setProperty('--remote-accent', t.accent)
-      root.style.setProperty('--scroll-active', t.accent)
-      root.style.setProperty('--scroll-hover', t.accent)
+    const targets = [document.documentElement, document.body].filter(Boolean)
+    document.documentElement.dataset.remoteAccent = remoteHostInfo.accent || 'jade'
+    for (const el of targets) {
+      if (t.accent) {
+        el.style.setProperty('--accent', t.accent)
+        el.style.setProperty('--remote-accent', t.accent)
+        el.style.setProperty('--scroll-active', t.accent)
+        el.style.setProperty('--scroll-hover', t.accent)
+      }
+      if (t.chip) el.style.setProperty('--chip', t.chip)
+      if (t.line) {
+        el.style.setProperty('--line', t.line)
+        el.style.setProperty('--remote-line', t.line)
+      }
+      if (t.bg) {
+        el.style.setProperty('--bg', t.bg)
+        el.style.setProperty('--remote-bg', t.bg)
+      }
+      if (t.surface) {
+        el.style.setProperty('--panel', t.surface)
+        el.style.setProperty('--remote-surface', t.surface)
+      }
+      if (t.on) el.style.setProperty('--on', t.on)
+      if (t.cursor) el.style.setProperty('--remote-cursor', t.cursor)
+      if (t.selection) el.style.setProperty('--remote-selection', t.selection)
     }
-    if (t.chip) root.style.setProperty('--chip', t.chip)
-    if (t.line) {
-      root.style.setProperty('--line', t.line)
-      root.style.setProperty('--remote-line', t.line)
-    }
-    if (t.bg) {
-      root.style.setProperty('--bg', t.bg)
-      root.style.setProperty('--remote-bg', t.bg)
-    }
-    if (t.surface) {
-      root.style.setProperty('--panel', t.surface)
-      root.style.setProperty('--remote-surface', t.surface)
-    }
-    if (t.on) root.style.setProperty('--on', t.on)
-    if (t.cursor) root.style.setProperty('--remote-cursor', t.cursor)
-    if (t.selection) root.style.setProperty('--remote-selection', t.selection)
     document.title = `[${remoteHostInfo.label}] Kintsugi`
     const fav = document.querySelector('link[rel="icon"]')
     if (fav) fav.href = `/remote/icon.svg?v=${encodeURIComponent(remoteHostInfo.accent || 'jade')}`
@@ -417,10 +419,11 @@ if ('serviceWorker' in navigator) {
     resized: listen('pty:resized'),
     promptInbox: (workspace, id, msgId) => api('/api/workspaces/inbox/prompt', 'POST', { workspace, id, msgId }),
     voiceStatus: () => api('/api/voice/status'),
-    voiceTranscribe: async ({ blob, mimeType, prompt = '', language = '' }) => {
-      const headers = { 'Content-Type': mimeType || 'audio/webm' }
+    voiceTranscribe: async ({ blob, mimeType, prompt = '', language = '', preview = false }) => {
+      const headers = { 'Content-Type': mimeType || 'audio/wav' }
       if (prompt) headers['X-Voice-Prompt'] = encodeURIComponent(prompt.slice(0, 800))
       if (language) headers['X-Voice-Lang'] = language
+      if (preview) headers['X-Voice-Preview'] = '1'
       const res = await fetch('/api/voice/transcribe', {
         method: 'POST',
         credentials: 'same-origin',

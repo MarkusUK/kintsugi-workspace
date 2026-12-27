@@ -62,6 +62,26 @@ function findSystemPython(env = process.env) {
       } catch {}
     }
   }
+  if (process.platform === 'win32') {
+    const winPy = path.join(env.SystemRoot || 'C:\\Windows', 'py.exe')
+    if (fs.existsSync(winPy)) return { exe: winPy, prefixArgs: ['-3'] }
+    const searchRoots = [
+      env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Programs', 'Python') : '',
+      env.ProgramFiles || 'C:\\Program Files',
+      'C:\\'
+    ].filter(Boolean)
+    for (const root of searchRoots) {
+      let entries = []
+      try { entries = fs.readdirSync(root, { withFileTypes: true }) } catch { continue }
+      const pyDirs = entries
+        .filter(e => e.isDirectory() && /^Python3\d+$/i.test(e.name))
+        .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))
+      for (const entry of pyDirs) {
+        const candidate = path.join(root, entry.name, 'python.exe')
+        if (fs.existsSync(candidate)) return { exe: candidate, prefixArgs: [] }
+      }
+    }
+  }
   return null
 }
 
@@ -320,7 +340,7 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     return status()
   }
 
-  async function transcribe(audioBuffer, { mimeType = 'audio/webm', prompt = '', language = '' } = {}) {
+  async function transcribe(audioBuffer, { mimeType = 'audio/wav', prompt = '', language = '', preview = false } = {}) {
     if (!config.enabled) throw Error('Local Whisper is disabled in Settings.')
     if (!Buffer.isBuffer(audioBuffer) || audioBuffer.length === 0) throw Error('Empty audio recording.')
     if (audioBuffer.length > 20 * 1024 * 1024) throw Error('Audio recording is too large (max 20 MB).')
@@ -354,10 +374,11 @@ function createWhisperService({ configFile, venvDir = defaultVenvDir(), serverSc
     const params = new URLSearchParams()
     if (prompt) params.set('prompt', prompt.slice(0, 800))
     if (language) params.set('language', language)
+    if (preview) params.set('preview', '1')
     const url = `${managedUrl()}/transcribe${params.toString() ? '?' + params.toString() : ''}`
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': mimeType || 'audio/webm' },
+      headers: { 'Content-Type': mimeType || 'audio/wav' },
       body: audioBuffer,
       signal: AbortSignal.timeout(300000)
     })

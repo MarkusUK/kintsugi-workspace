@@ -1,6 +1,6 @@
 {
-  "name": "Kintsugi Workspace",
-  "short_name": "Kintsugi",
+  "name": "Kintsugi Remote",
+  "short_name": "Kintsugi Remote",
   "description": "Remote control for Kintsugi AI workspaces on your PC",
   "start_url": "/",
   "scope": "/",

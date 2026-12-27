@@ -124,12 +124,85 @@ main input:not([type=checkbox]),main select,textarea{background:var(--panel);bor
 .detail details{margin-top:10px}
 pre{white-space:pre-wrap}
 .notice{margin:12px 0;white-space:pre-wrap}
-.registry{justify-content:space-between;border-top:1px solid var(--line);padding:16px 0}
-.registry button:first-child{flex:1;justify-content:flex-start;min-width:0;overflow-wrap:anywhere}
-.registry button .repoStatus{display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:12px;color:var(--muted)}
-.repoStatus::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-.registry button .repoStatus.running{color:var(--green)}
-.registry .link{white-space:nowrap}
+/* Repositories card grid & filter toolbar */
+.repoToolbar{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  margin:0 0 18px;padding:12px 14px;border-radius:11px;
+  border:1px solid var(--line);background:var(--panel)
+}
+.repoSearchWrap{
+  flex:1 1 240px;display:flex;align-items:center;gap:9px;min-width:0;
+  padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg)
+}
+.repoSearchWrap:focus-within{border-color:var(--accent)}
+.repoSearchWrap .ico{width:15px;height:15px;color:var(--muted)}
+.repoSearchWrap input[type=search]{border:0!important;padding:8px 0!important;background:transparent!important;outline:0}
+.repoFilterPills{gap:6px;flex-wrap:wrap}
+.repoFilterPills button{
+  min-height:32px;padding:5px 11px;font-size:12.5px;border-radius:7px;
+  border:1px solid var(--line);background:var(--bg);color:var(--muted)
+}
+.repoFilterPills button.current,.repoFilterPills button:hover{
+  border-color:var(--accent);background:var(--chip);color:var(--accent)
+}
+.repoSummary{margin-left:auto;font-size:12px;white-space:nowrap}
+.repoGrid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));
+  gap:14px;align-items:stretch
+}
+.repoEmpty{grid-column:1/-1;padding:28px 18px;border-radius:11px;border:1px dashed var(--line);text-align:center}
+.registry.repoCard{
+  display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:10px;padding:15px 16px;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);
+  transition:border-color .16s,box-shadow .16s
+}
+.registry.repoCard:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.registry.repoCard.isRunning{
+  border-color:color-mix(in srgb,var(--green) 55%,var(--line));
+  background:linear-gradient(180deg,color-mix(in srgb,var(--green) 6%,var(--panel)),var(--panel))
+}
+.repoCardHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.repoCardMain{
+  flex:1;min-width:0;padding:0;min-height:0;gap:11px;justify-content:flex-start;align-items:center;
+  background:transparent!important
+}
+.repoCardMain:hover strong{color:var(--accent)}
+.repoCardIcon{
+  width:36px;height:36px;border-radius:9px;flex:none;display:grid;place-items:center;
+  background:var(--chip);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line))
+}
+.repoCardIcon .ico{width:17px;height:17px}
+.repoCardTitle{display:flex;flex-direction:column;gap:3px;min-width:0}
+.repoCardTitle strong{
+  font-size:15px;line-height:1.25;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.repoStatus{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.repoStatus::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.repoStatus.running{color:var(--green)}
+.repoStatus.working::before{background:#f4c56a;animation:tabPulse 1.5s ease-in-out infinite}
+.repoPinBtn{width:30px;height:30px;min-height:0;padding:5px;color:var(--muted);opacity:.65;flex:none}
+.repoCard:hover .repoPinBtn,.repoPinBtn.isPinned{opacity:1}
+.repoPinBtn.isPinned{color:var(--accent);background:var(--chip)}
+.repoCardPath{
+  font:12px/1.4 Consolas,monospace;color:var(--muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:6px 9px;border-radius:7px;background:var(--bg);border:1px solid color-mix(in srgb,var(--line) 75%,transparent)
+}
+.repoCardFoot{
+  margin-top:auto;padding-top:4px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap
+}
+.repoMetaGroup{display:inline-flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
+.repoBranchPill,.repoEntriesPill{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;
+  font-size:11.5px;color:var(--muted);background:var(--bg);border:1px solid var(--line);white-space:nowrap
+}
+.repoBranchPill{color:var(--accent);background:var(--chip);border-color:color-mix(in srgb,var(--accent) 32%,var(--line))}
+.repoBranchPill .ico{width:12px;height:12px}
+.repoOpenBtn{min-height:32px!important;padding:5px 11px!important;font-size:12.5px!important;gap:6px;white-space:nowrap}
+.repoOpenBtn .ico{width:14px;height:14px}
+.repoOpenBtn.plain{border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.repoOpenBtn.plain:hover{border-color:var(--accent);background:var(--chip);color:var(--accent)}
 .settings,.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
 .panel{padding:26px}
 .panel h2,.panel p{margin-bottom:18px}

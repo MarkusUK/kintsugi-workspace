@@ -78,13 +78,21 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   align-items: center;
   gap: 8px;
   margin: -2px 0 10px;
-  padding: 6px 10px;
+  padding: 5px 8px 5px 10px;
   border-radius: 8px;
   border: 1px solid var(--remote-line);
   background: var(--chip);
   color: var(--remote-accent);
   font-size: 12px;
   font-weight: 600;
+}
+.remoteSidebarBanner[data-state="reconnecting"] i {
+  background: #f4c56a;
+  box-shadow: 0 0 0 3px #f4c56a33;
+}
+.remoteSidebarBanner[data-state="offline"] i {
+  background: #f1a68d;
+  box-shadow: 0 0 0 3px #f1a68d33;
 }
 .remoteSidebarBanner i,
 .remoteBarHostPill i {
@@ -101,13 +109,20 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   white-space: nowrap;
   min-width: 0;
 }
-.remoteSidebarBanner em {
+.remoteSidebarBanner .remoteLogoutBtn {
   margin-left: auto;
-  font-style: normal;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  opacity: .75;
+  width: auto;
+  min-height: 22px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: 5px;
+  flex: none;
+}
+.remoteSidebarBanner .remoteLogoutBtn:hover {
+  color: var(--remote-accent);
+  background: color-mix(in srgb, var(--remote-accent) 14%, transparent);
 }
 .collapsed .remoteSidebarBanner {
   display: none;

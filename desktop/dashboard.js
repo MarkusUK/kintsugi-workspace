@@ -19,8 +19,8 @@ const projectName = dir => dir.split(/[\\/]/).filter(Boolean).pop() || dir
 let logRepos=[], appVersion=''
 let data={entries:[],repos:[]}, page='dashboard', selected='', agent='', query='', expanded=false, pinned=false
 let online=false, errorMessage='', updated, refreshing=false, again=false, saving=false
-let showEmpty=true, showAllProjects=false, toastTimer, syncTimer, fingerprint=''
-const PROJECT_LIMIT=10
+let showEmpty=true, showAllProjects=false, repoQuery='', repoFilter='all', toastTimer, syncTimer, fingerprint=''
+const PROJECT_LIMIT=5
 const openIds = new Set()
 const repo = () => data.repos.find(r=>keyOf(r)===selected)
 const visibleRepos = () => data.repos.filter(r=>r.count || r.added || isProjectPinned(r) || workspaceFor(r.repoPath) || showEmpty || keyOf(r)===selected)
@@ -327,19 +327,88 @@ function timeline(){
       <strong>${e.pinned?icon('pin'):''} ${h(e.title)}</strong><span class="result ${e.status==='success'?'good':''}">${h(e.status)}</span>${icon('next')}</button>${open?detail(e,index):''}</article>`
   }).join('')||emptyState()
 }
+function filteredRepositories(){
+  const q=repoQuery.trim().toLowerCase()
+  return orderedRepos().filter(r=>{
+    if(repoFilter==='running'&&!workspaceFor(r.repoPath))return false
+    if(repoFilter==='pinned'&&!isProjectPinned(r))return false
+    if(!q)return true
+    return [r.name,r.repoPath,r.branch].join(' ').toLowerCase().includes(q)
+  })
+}
+function renderRepoCards(){
+  const repos=filteredRepositories()
+  if(!repos.length){
+    return `<div class="empty repoEmpty">${repoQuery||repoFilter!=='all'
+      ? `No repositories match your current filter.${btn('repoReset','Reset filters','link')}`
+      : `No repositories discovered yet. Add a folder or configure scan directories in Settings.`}</div>`
+  }
+  return repos.map(r=>{
+    const index=data.repos.indexOf(r)
+    const key=keyOf(r)
+    const isPinned=isProjectPinned(r)
+    const w=workspaceFor(r.repoPath)
+    const count=w?.alive?.filter(Boolean).length||0
+    const working=w&&isWorkspaceWorking(w)
+    const status=w
+      ? `<span class="repoStatus${count?' running':''}${working?' working':''}">${count?count+' terminal'+(count===1?'':'s')+' running':'Open · exited'}</span>`
+      : ''
+    const open=w
+      ? btn('resume:'+w.id,icon('desk')+'Return to workspace','cta repoOpenBtn')
+      : r.repoPath
+        ? btn('launch:'+index,icon('desk')+'Open workspace','plain repoOpenBtn')
+        : ''
+    const pinBtn=btn('pinProject:'+encodeURIComponent(key),icon('pin'),'tool repoPinBtn'+(isPinned?' isPinned':''),isPinned?'Unpin '+r.name:'Pin '+r.name)
+    const branchHtml=r.branch?`<span class="repoBranchPill">${icon('branch')}<span>${h(r.branch)}</span></span>`:''
+    const entriesHtml=`<span class="repoEntriesPill">${r.count} entr${r.count===1?'y':'ies'}</span>`
+    return `<article class="registry repoCard${w?' isRunning':''}${isPinned?' isPinned':''}">
+      <div class="repoCardHead">
+        <button type="button" class="repoCardMain" data-action="${index>=0?'repo:'+index:(w?'resume:'+w.id:'')}">
+          <span class="repoCardIcon">${icon('folder')}</span>
+          <span class="repoCardTitle">
+            <strong>${h(r.name)}</strong>
+            ${status}
+          </span>
+        </button>
+        ${pinBtn}
+      </div>
+      <div class="repoCardPath" title="${h(r.repoPath||'History only')}">${h(r.repoPath||'History only')}</div>
+      <div class="repoCardFoot">
+        <div class="repoMetaGroup">${branchHtml}${entriesHtml}</div>
+        ${open}
+      </div>
+    </article>`
+  }).join('')
+}
+function updateRepoGrid(){
+  const grid=$('#repoGrid')
+  if(!grid)return
+  grid.innerHTML=renderRepoCards()
+  const countEl=$('#repoMatchCount')
+  if(countEl){
+    const shown=filteredRepositories().length
+    countEl.textContent=`Showing ${shown} of ${data.repos.length}`
+  }
+}
 function repositories(){
-  return titleRow('Repositories',btn('empty',showEmpty?'Hide empty':'Show empty')+button('scan','Rescan','reset')+button('addProject','Add folder','plus','cta'))+
-    `<p class="muted">${data.scanStatus?.discoveredCount??0} discovered · ${data.repos.length} including log history</p>`+
-    visibleRepos().map(r=>{
-      const index=data.repos.indexOf(r)
-      const w=workspaceFor(r.repoPath)
-      const count=w?.alive?.filter(Boolean).length||0
-      const status=w?`<span class="repoStatus${count?' running':''}">${count?count+' terminal'+(count===1?'':'s')+' running':'Open · all exited'}</span>`:''
-      const open=w?btn('resume:'+w.id,'Return to workspace','link'):r.repoPath?btn('launch:'+index,'Open workspace','link'):''
-      return `<div class="registry">${btn('repo:'+index,`${icon('folder')}<span><strong>${h(r.name)}${status}</strong><span class="muted">${h(r.repoPath||'History only')}</span></span>`)}
-        <span class="muted">${h(r.branch)}</span><em>${r.count} entries</em>${open}</div>`
-    }).join('')+
-    button('page:settings','Manage scan folders','settings','link')
+  const runningCount=[...teams.values()].filter(w=>w.kind!=='terminal').length
+  const pinnedCount=visibleRepos().filter(r=>isProjectPinned(r)).length
+  const shown=filteredRepositories().length
+  return titleRow('Repositories',
+      button('page:settings','Scan folders','settings','plain')+
+      button('scan','Rescan','reset','plain')+
+      button('addProject','Add folder','plus','cta'))+
+    `<div class="repoToolbar">
+      <div class="repoSearchWrap">${icon('search')}<input type="search" id="repoSearch" placeholder="Search repositories, paths, or branches…" aria-label="Search repositories" value="${h(repoQuery)}"></div>
+      <div class="row repoFilterPills">
+        ${btn('repoFilter:all','All','plain'+(repoFilter==='all'?' current':''))}
+        ${runningCount?btn('repoFilter:running',`Running (${runningCount})`,'plain'+(repoFilter==='running'?' current':'')):''}
+        ${pinnedCount?btn('repoFilter:pinned',`Pinned (${pinnedCount})`,'plain'+(repoFilter==='pinned'?' current':'')):''}
+        ${btn('empty',showEmpty?'Hide empty':'Show empty','plain'+(showEmpty?'':' current'))}
+      </div>
+      <span class="muted repoSummary" id="repoMatchCount">Showing ${shown} of ${data.repos.length} · ${data.scanStatus?.discoveredCount??0} discovered</span>
+    </div>
+    <div id="repoGrid" class="repoGrid">${renderRepoCards()}</div>`
 }
 let background={}
 function trayHint(){
@@ -459,6 +528,8 @@ async function action(value,button){
   if(type==='new')return manual()
   if(type==='scan')return change('scan',{},'Repository list refreshed')
   if(type==='empty'){showEmpty=!showEmpty;return render()}
+  if(type==='repoFilter'){repoFilter=arg||'all';return render()}
+  if(type==='repoReset'){repoQuery='';repoFilter='all';showEmpty=true;return render()}
   if(type==='close')return modal.close()
   if(type==='toggle'){
     if(expanded){expanded=false;data.entries.forEach(item=>openIds.add(item.id))}
@@ -482,6 +553,7 @@ document.addEventListener('click',event=>{
   if(button) action(button.dataset.action,button).catch(report)
 })
 document.addEventListener('input',event=>{
+  if(event.target.id==='repoSearch'){repoQuery=event.target.value;updateRepoGrid();return}
   if(event.target.matches('main input[type=search]:not(#findMemo)')){query=event.target.value;timeline()}
 })
 document.addEventListener('change',event=>{

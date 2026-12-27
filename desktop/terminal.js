@@ -810,7 +810,6 @@ function openMoreMenu(anchor){
     </div>
     <div class="popBody">
       ${isTerm?'':`<button type="button" class="popMenuItem" data-action="addPane" ${canAddPane?'':'disabled'}>${icon('plus')}<span>Add pane</span><span class="popHint">${canAddPane?`${w.slots.length}/4`:'Max 4'}</span></button>
-      <button type="button" class="popMenuItem" data-action="history">${icon('log')}<span>Activity journal</span></button>
       <div class="popSep"></div>`}
       <button type="button" class="popMenuItem${immersive?' isActive':''}" data-action="immersive">${icon('focus')}<span>${immersive?'Pin toolbar':'Hide toolbar'}</span><kbd class="popKbd">Alt+Shift+I</kbd></button>
       <button type="button" class="popMenuItem${fs?' isActive':''}" data-action="fullscreen">${icon(fs?'small':'expand')}<span>${fs?'Exit full screen':'Full screen'}</span>${fs?'<span class="popStatusTag accent">On</span>':''}</button>

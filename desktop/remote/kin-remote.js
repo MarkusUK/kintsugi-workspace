@@ -72,7 +72,7 @@ if ('serviceWorker' in navigator) {
       if (t.cursor) el.style.setProperty('--remote-cursor', t.cursor)
       if (t.selection) el.style.setProperty('--remote-selection', t.selection)
     }
-    document.title = `[${remoteHostInfo.label}] Kintsugi`
+    document.title = `[${remoteHostInfo.label}] Kintsugi Remote`
     const fav = document.querySelector('link[rel="icon"]')
     if (fav) fav.href = `/remote/icon.svg?v=${encodeURIComponent(remoteHostInfo.accent || 'jade')}`
     const themeMeta = document.querySelector('meta[name="theme-color"]')

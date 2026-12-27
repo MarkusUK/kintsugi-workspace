@@ -367,7 +367,8 @@
 
   function injectRemoteHostChrome() {
     const label = hostLabelText()
-    // 1. Sidebar host pill right under the Kintsugi logo
+    const state = window.kinRemote?.state || 'connected'
+    // 1. Sidebar host pill right under the Kintsugi logo (live status + Sign out)
     const sidebarHead = document.querySelector('aside .sidebarHead')
     if (sidebarHead) {
       let tag = sidebarHead.parentElement.querySelector('.remoteSidebarBanner')
@@ -375,8 +376,13 @@
         tag = document.createElement('div')
         tag.className = 'remoteSidebarBanner'
         sidebarHead.after(tag)
+        tag.addEventListener('click', event => {
+          if (event.target.closest('.remoteLogoutBtn')) window.kinRemote?.logout()
+        })
       }
-      const next = `<i></i><span>${h(label)}</span><em>Remote</em>`
+      tag.dataset.state = state
+      const displayLabel = state === 'connected' ? label : (state === 'reconnecting' ? 'Reconnecting…' : 'Offline')
+      const next = `<i></i><span title="${h('Connected to remote PC: ' + label)}">${h(displayLabel)}</span><button type="button" class="link remoteLogoutBtn" title="Sign out of this device">Sign out</button>`
       if (tag.dataset.lastHtml !== next) {
         tag.dataset.lastHtml = next
         tag.innerHTML = next
@@ -399,38 +405,6 @@
         pill.dataset.lastHtml = next
         pill.innerHTML = next
         pill.title = 'Connected to remote PC: ' + label
-      }
-    }
-  }
-
-  function injectRemoteFooter() {
-    const foot = document.querySelector('aside .sidebarFoot')
-    const aside = foot?.parentElement
-    if (!foot || !aside) return
-    const state = window.kinRemote?.state || 'connected'
-    const label = hostLabelText()
-    let strip = aside.querySelector('.remoteFooterStrip')
-    if (!strip) {
-      strip = document.createElement('div')
-      strip.className = 'remoteFooterStrip'
-      const pill = document.createElement('span')
-      pill.className = 'remoteBadge ' + state
-      pill.id = 'remoteConnBadge'
-      const logoutBtn = document.createElement('button')
-      logoutBtn.type = 'button'
-      logoutBtn.className = 'link remoteLogoutBtn'
-      logoutBtn.textContent = 'Sign out'
-      logoutBtn.onclick = () => window.kinRemote?.logout()
-      strip.append(pill, logoutBtn)
-      foot.before(strip)
-    }
-    const badge = strip.querySelector('#remoteConnBadge')
-    if (badge) {
-      badge.className = 'remoteBadge ' + state
-      const html = `<i></i><span>${h(state === 'connected' ? label : state)}</span>`
-      if (badge.dataset.lastHtml !== html) {
-        badge.dataset.lastHtml = html
-        badge.innerHTML = html
       }
     }
   }
@@ -489,11 +463,7 @@
         ? 'Reconnecting to your PC…'
         : 'Disconnected from your PC. Check Tailscale or PC power.'
     }
-    const badge = document.getElementById('remoteConnBadge')
-    if (badge) {
-      badge.className = 'remoteBadge ' + state
-      badge.innerHTML = `<i></i><span>${state === 'connected' ? 'PC live' : state}</span>`
-    }
+    scheduleChromeSync()
   })
 
   window.addEventListener('kin:remote-meta', () => {
@@ -523,7 +493,6 @@
     try {
       renderMobileNav()
       injectRemoteHostChrome()
-      injectRemoteFooter()
       ensureMobileWorkspaceChrome()
     } finally {
       observer.observe(shellEl, observerOpts)

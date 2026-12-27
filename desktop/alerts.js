@@ -2,12 +2,21 @@
 ;(function initAgentAlerts() {
   const PREFS_KEY = 'kin.agentAlerts.v1'
   let prefs = { enabled: true, sound: true, notify: true }
-  try {
-    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
-    if (typeof saved.enabled === 'boolean') prefs.enabled = saved.enabled
-    if (typeof saved.sound === 'boolean') prefs.sound = saved.sound
-    if (typeof saved.notify === 'boolean') prefs.notify = saved.notify
-  } catch {}
+
+  function loadPrefs() {
+    let raw = null
+    try { raw = typeof kinStore !== 'undefined' ? kinStore.get(PREFS_KEY) : null } catch {}
+    if (!raw) {
+      try { raw = localStorage.getItem(PREFS_KEY) } catch {}
+    }
+    try {
+      const saved = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {})
+      if (typeof saved.enabled === 'boolean') prefs.enabled = saved.enabled
+      if (typeof saved.sound === 'boolean') prefs.sound = saved.sound
+      if (typeof saved.notify === 'boolean') prefs.notify = saved.notify
+    } catch {}
+  }
+  loadPrefs()
 
   const history = []
   let unreadCount = 0
@@ -20,8 +29,16 @@
   document.body.append(menu)
 
   function savePrefs() {
-    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)) } catch {}
+    const serialized = JSON.stringify(prefs)
+    try { localStorage.setItem(PREFS_KEY, serialized) } catch {}
+    try { if (typeof kinStore !== 'undefined') kinStore.set(PREFS_KEY, serialized) } catch {}
   }
+
+  window.addEventListener('kin:store-synced', () => {
+    loadPrefs()
+    updateBellButtons()
+    if (menu.matches(':popover-open')) paintMenu()
+  })
 
   function unlockAudio() {
     const Ctor = window.AudioContext || window.webkitAudioContext
@@ -100,7 +117,8 @@
       const n = new Notification(title, {
         body,
         tag: `kin-${alert.kind}-${alert.workspace}-${alert.id}`,
-        icon: iconUrl
+        icon: iconUrl,
+        silent: true
       })
       n.onclick = () => {
         try { window.focus() } catch {}
@@ -160,7 +178,7 @@
           <input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}>
         </label>
         <label class="alertPrefRow${prefs.enabled ? '' : ' isDisabled'}">
-          <span class="alertPrefText"><strong>Play chime</strong><small>Soft harmonic bell in this tab</small></span>
+          <span class="alertPrefText"><strong>Play chime</strong><small>Soft harmonic bell across connected devices</small></span>
           <input type="checkbox" id="alertsSound" ${prefs.sound ? 'checked' : ''} ${prefs.enabled ? '' : 'disabled'}>
         </label>
         <div class="alertPrefRow${prefs.enabled ? '' : ' isDisabled'}">

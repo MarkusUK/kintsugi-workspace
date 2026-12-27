@@ -14,6 +14,7 @@ const kinStore=(()=>{
         try{localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v))}catch{}
       }
     }
+    window.dispatchEvent(new CustomEvent('kin:store-synced'))
   }
   function get(key){
     if(Object.hasOwn(cache,key))return cache[key]

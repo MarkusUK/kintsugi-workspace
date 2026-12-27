@@ -121,8 +121,7 @@ function workspaceBar(w){
       </div>
     </div>
     <div class="paneQuickSwitch" hidden aria-label="Switch maximised pane"></div>
-    <div class="row">${tool('attachImage','image','Attach screenshot or image to active pane (or paste / drag onto pane)')}${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('alerts','bell','Agent alerts')}${isTerm?'':tool('gitDiff','code','Git status & diff')+button('addPane','Pane','plus','plain addPaneBtn')+tool('history','log','Activity journal')}${tool('immersive','focus','Hide toolbar · Alt+Shift+I')}
-    ${tool('fullscreen','expand','Enter full screen')}${btn('stop',icon('power'),'tool danger stopWorkspaceBtn',isTerm?'Close terminal':'Stop workspace')}</div></div>`
+    <div class="row barTools">${tool('voice','mic','Voice to terminal · Alt+Shift+V')}${tool('attachImage','image','Attach screenshot or image (or Ctrl+V / drag onto pane)')}${isTerm?'':tool('gitDiff','code','Git status & diff')}<span class="barDivider" aria-hidden="true"></span>${tool('alerts','bell','Agent alerts')}${tool('workspaceMore','more','Workspace menu')}</div></div>`
 }
 function renderPaneQuickSwitch(w=team){
   if(!w)return
@@ -652,7 +651,7 @@ function updateStrips(w){
   if(w===team&&inboxSlot!==-1&&inboxMenu.matches(':popover-open'))paintInboxMenu(w,inboxSlot)
 }
 
-let menuSlot=-1, inboxSlot=-1, quickAnchor=null
+let menuSlot=-1, inboxSlot=-1, quickAnchor=null, moreAnchor=null
 const menu=document.createElement('div')
 menu.id='sessionMenu'
 menu.popover='manual'
@@ -665,6 +664,10 @@ const quickMenu=document.createElement('div')
 quickMenu.id='quickTermMenu'
 quickMenu.popover='manual'
 document.body.append(quickMenu)
+const moreMenu=document.createElement('div')
+moreMenu.id='workspaceMoreMenu'
+moreMenu.popover='manual'
+document.body.append(moreMenu)
 function closeMenu(){
   if(menu.matches(':popover-open'))menu.hidePopover()
   if(menuSlot!==-1)work.querySelectorAll('.switcher')[menuSlot]?.setAttribute('aria-expanded','false')
@@ -680,6 +683,11 @@ function closeQuickMenu(){
   quickAnchor?.setAttribute('aria-expanded','false')
   quickAnchor=null
 }
+function closeMoreMenu(){
+  if(moreMenu.matches(':popover-open'))moreMenu.hidePopover()
+  moreAnchor?.setAttribute('aria-expanded','false')
+  moreAnchor=null
+}
 function formatInboxStamp(time){
   const d=day(time)
   return (d===today()?'Today':d)+' · '+clock(time)
@@ -691,8 +699,8 @@ function paintInboxMenu(w,slot){
   const incoming=w.messages.filter(m=>m.to===id).slice().reverse()
   const awaiting=incoming.filter(m=>!m.agentRead).length
   const canPrompt=!!w.alive[id]&&isAgentSession(w,id)
-  inboxMenu.innerHTML=`<div class="inboxHead"><strong>${icon('mail')}<span>Kinbox · ${h(sessionName(w,id))}</span></strong>`+
-    `<span class="inboxSummary">${awaiting?awaiting+' awaiting':'All read'}</span></div>`+
+  inboxMenu.innerHTML=`<div class="popHead"><strong>${icon('mail')}<span>Kinbox · ${h(sessionName(w,id))}</span></strong>`+
+    `<span class="popStatusTag${awaiting?' accent':''}">${awaiting?awaiting+' awaiting':'All read'}</span></div>`+
     `<div class="inboxList">${incoming.map(m=>{
       const status=m.agentRead?['Read','read']:m.prompted?['Prompted','prompted']:['Awaiting','awaiting']
       return `<article class="inboxItem ${status[1]}">
@@ -703,7 +711,7 @@ function paintInboxMenu(w,slot){
           ${btn('copyMsg:'+slot+','+m.id,'Copy','link')}
         </div>
       </article>`
-    }).join('')||'<p class="muted inboxEmpty">No Kinbox messages for this pane yet.</p>'}</div>`
+    }).join('')||'<p class="muted popEmpty">No Kinbox messages for this pane yet.</p>'}</div>`
 }
 function openInboxMenu(slot){
   if(inboxSlot===slot)return closeInboxMenu()
@@ -765,9 +773,12 @@ function openQuickMenu(anchor){
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
-  quickMenu.innerHTML=quickShellNames.map(name=>
-    btn('quickTerminal:'+name,icon('terminal')+'<span>'+h(name)+'</span>','quickChoice')
-  ).join('')
+  closeMoreMenu()
+  window.kinAlerts?.closeMenu?.()
+  quickMenu.innerHTML=`<div class="popHead"><strong>${icon('terminal')}<span>New terminal</span></strong></div><div class="popBody">`+
+    quickShellNames.map(name=>
+      btn('quickTerminal:'+name,icon('terminal')+'<span>'+h(name)+'</span>','popMenuItem quickChoice')
+    ).join('')+'</div>'
   quickAnchor=anchor
   anchor.setAttribute('aria-expanded','true')
   const rect=anchor.getBoundingClientRect()
@@ -778,10 +789,51 @@ function openQuickMenu(anchor){
   quickMenu.style.top=top+'px'
   quickMenu.querySelector('button')?.focus()
 }
+function openMoreMenu(anchor){
+  if(moreAnchor===anchor&&moreMenu.matches(':popover-open'))return closeMoreMenu()
+  closeMenu()
+  closeInboxMenu()
+  closeQuickMenu()
+  closeMoreMenu()
+  window.kinAlerts?.closeMenu?.()
+  const w=team
+  if(!w)return
+  const isTerm=w.kind==='terminal'
+  const immersive=work.classList.contains('immersive')
+  const fs=isFullscreen()
+  const canAddPane=!isTerm&&w.slots.length<4
+  const title=isTerm?(w.shellName||'Terminal'):projectName(w.cwd)
+  moreMenu.innerHTML=`
+    <div class="popHead">
+      <strong>${icon(isTerm?'terminal':'desk')}<span>${h(title)}</span></strong>
+      <span class="popStatusTag">${w.slots.length} pane${w.slots.length===1?'':'s'}</span>
+    </div>
+    <div class="popBody">
+      ${isTerm?'':`<button type="button" class="popMenuItem" data-action="addPane" ${canAddPane?'':'disabled'}>${icon('plus')}<span>Add pane</span><span class="popHint">${canAddPane?`${w.slots.length}/4`:'Max 4'}</span></button>
+      <button type="button" class="popMenuItem" data-action="history">${icon('log')}<span>Activity journal</span></button>
+      <div class="popSep"></div>`}
+      <button type="button" class="popMenuItem${immersive?' isActive':''}" data-action="immersive">${icon('focus')}<span>${immersive?'Pin toolbar':'Hide toolbar'}</span><kbd class="popKbd">Alt+Shift+I</kbd></button>
+      <button type="button" class="popMenuItem${fs?' isActive':''}" data-action="fullscreen">${icon(fs?'small':'expand')}<span>${fs?'Exit full screen':'Full screen'}</span>${fs?'<span class="popStatusTag accent">On</span>':''}</button>
+      <div class="popSep"></div>
+      <button type="button" class="popMenuItem popDanger" data-action="stop">${icon('power')}<span>${isTerm?'Close terminal':'Stop workspace'}</span></button>
+    </div>`
+  moreAnchor=anchor
+  anchor.setAttribute('aria-expanded','true')
+  const rect=anchor.getBoundingClientRect()
+  const below=innerHeight-rect.bottom
+  moreMenu.style.maxHeight=Math.min(440,Math.max(below,rect.top)-12)+'px'
+  moreMenu.showPopover({source:anchor})
+  const left=Math.max(6,Math.min(rect.right-moreMenu.offsetWidth,innerWidth-moreMenu.offsetWidth-6))
+  const top=moreMenu.offsetHeight+6<=below?rect.bottom+4:Math.max(6,rect.top-moreMenu.offsetHeight-4)
+  moreMenu.style.left=left+'px'
+  moreMenu.style.top=top+'px'
+  moreMenu.querySelector('button:not(:disabled)')?.focus()
+}
 function dismissOutside(event){
   if(menuSlot!==-1&&!menu.contains(event.target)&&!event.target.closest('.switcher'))closeMenu()
   if(inboxSlot!==-1&&!inboxMenu.contains(event.target)&&!event.target.closest('.paneInbox'))closeInboxMenu()
   if(quickAnchor&&!quickMenu.contains(event.target)&&!event.target.closest('[data-action=quickTermMenu]'))closeQuickMenu()
+  if(moreAnchor&&!moreMenu.contains(event.target)&&!event.target.closest('[data-action=workspaceMore]'))closeMoreMenu()
 }
 document.addEventListener('pointerdown',dismissOutside,true)
 document.addEventListener('focusin',dismissOutside)
@@ -809,11 +861,22 @@ quickMenu.addEventListener('keydown',event=>{
     anchor?.focus()
   }
 })
-window.addEventListener('resize',()=>{closeMenu();closeInboxMenu();closeQuickMenu()})
+moreMenu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){
+    event.preventDefault()
+    const anchor=moreAnchor
+    closeMoreMenu()
+    anchor?.focus()
+  }
+})
+window.addEventListener('resize',()=>{closeMenu();closeInboxMenu();closeQuickMenu();closeMoreMenu()})
 function sessionMenu(slot){
   if(menuSlot===slot)return closeMenu()
   closeMenu()
   closeInboxMenu()
+  closeQuickMenu()
+  closeMoreMenu()
+  window.kinAlerts?.closeMenu?.()
   const w=team
   const current=w.slots[slot]
   const anchor=work.querySelectorAll('.switcher')[slot]
@@ -821,11 +884,12 @@ function sessionMenu(slot){
     if(!name||id===current)return ''
     const visible=w.slots.indexOf(id)
     const info=visible===-1?'Parked':w.paneNames[visible]
-    return '<div>'+btn('attach:'+slot+','+id,h(sessionName(w,id))+'<span>'+info+(w.alive[id]?'':' · exited')+'</span>','swap')+
-      (visible===-1?btn('end:'+slot+','+id,w.alive[id]?'Stop':'Discard','danger'):'')+'</div>'
+    return '<div class="sessionRow">'+btn('attach:'+slot+','+id,icon('terminal')+'<span class="sessionName">'+h(sessionName(w,id))+'</span><span class="popStatusTag">'+h(info)+(w.alive[id]?'':' · exited')+'</span>','swap')+
+      (visible===-1?btn('end:'+slot+','+id,w.alive[id]?'Stop':'Discard','danger sessionEndBtn'):'')+'</div>'
   }).join('')
-  menu.innerHTML=available+'<form id="newSession"><select aria-label="New session" name="command">'+
-    commandOptions()+'</select><button>Park current and start</button></form>'
+  menu.innerHTML=`<div class="popHead"><strong>${icon('terminal')}<span>Sessions · ${h(w.paneNames[slot]||'Pane')}</span></strong><span class="popStatusTag">${h(sessionName(w,current))}</span></div>`+
+    (available?`<div class="sessionList">${available}</div>`:'')+
+    `<form id="newSession" class="sessionNewForm"><div class="sessionNewLabel">Park current &amp; start new</div><div class="sessionNewRow"><select aria-label="New session" name="command">${commandOptions()}</select><button class="cta sessionStartBtn">Start</button></div></form>`
   $('#newSession').onsubmit=event=>{
     event.preventDefault()
     event.stopPropagation()
@@ -1041,9 +1105,11 @@ function leaveWorkspace(){
   if(work.hidden)return
   window.kinVoice?.onLeaveWorkspace?.()
   window.kinGitDrawer?.close?.()
+  window.kinAlerts?.closeMenu?.()
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
+  closeMoreMenu()
   setFullscreen(false)
   work.hidden=true
   $('main').hidden=false
@@ -1079,6 +1145,7 @@ function resume(w=team,fullscreen=isFullscreen()){
   closeMenu()
   closeInboxMenu()
   closeQuickMenu()
+  closeMoreMenu()
   team=w
   page='workspace'
   const tp=teamProject(w)
@@ -1191,8 +1258,8 @@ async function terminalAction(type,arg,button){
       if(path&&modal.open&&picker.isConnected)return launch(path,picker.dataset.fullscreen==='true')
       break
     }
-    case 'addWorkspace':return chooseWorkspace(isFullscreen())
-    case 'addPane':return openAddPane()
+    case 'addWorkspace':closeMoreMenu();return chooseWorkspace(isFullscreen())
+    case 'addPane':closeMoreMenu();return openAddPane()
     case 'closePane':return closePane(Number(arg))
     case 'resume':return resume(teams.get(Number(arg)))
     case 'sessions':return sessionMenu(Number(arg))
@@ -1204,32 +1271,28 @@ async function terminalAction(type,arg,button){
     case 'zoom':return maximise(Number(arg))
     case 'zoomTo':return zoomTo(Number(arg))
     case 'unzoom':return team?.zoom!==-1&&maximise(team.zoom)
-    case 'fullscreen':return setFullscreen(!isFullscreen())
-    case 'attachImage':return window.kinVoice?.pickImageForActivePane?.()
-    case 'voice':return window.kinVoice?.toggle?.()
-    case 'alerts':return window.kinAlerts?.toggleMenu?.(button)
-    case 'gitDiff':return window.kinGitDrawer?.toggle?.()
+    case 'fullscreen':closeMoreMenu();return setFullscreen(!isFullscreen())
+    case 'attachImage':closeMoreMenu();return window.kinVoice?.pickImageForActivePane?.()
+    case 'voice':closeMoreMenu();return window.kinVoice?.toggle?.()
+    case 'alerts':closeMoreMenu();return window.kinAlerts?.toggleMenu?.(button)
+    case 'gitDiff':closeMoreMenu();return window.kinGitDrawer?.toggle?.()
+    case 'workspaceMore':return openMoreMenu(button)
     case 'clearLastSession':
       kinStore.set('kin.lastSession.v1',null)
       render()
       return
     case 'reopenLast':return reopenLastWorkspaces()
     case 'immersive':{
+      closeMoreMenu()
       const hidden=work.classList.toggle('immersive')
       work.classList.remove('peek')
-      const btn=work.querySelector('[data-action=immersive]')
-      if(btn){
-        const tip=hidden?'Pin toolbar · Alt+Shift+I (or Esc)':'Hide toolbar · Alt+Shift+I'
-        btn.title=tip
-        btn.setAttribute('aria-label',tip)
-        btn.classList.toggle('activeToggle',hidden)
-      }
       focusPane(team.active)
       break
     }
-    case 'history':return journal(teamProject()?keyOf(teamProject()):'')
-    case 'home':return navigate('dashboard')
+    case 'history':closeMoreMenu();return journal(teamProject()?keyOf(teamProject()):'')
+    case 'home':closeMoreMenu();return navigate('dashboard')
     case 'stop':{
+      closeMoreMenu()
       const w=arg?teams.get(Number(arg)):team
       if(!w||!await kin.stop(w.id))return
       clearTimeout(w.busyTimer)
@@ -1373,7 +1436,7 @@ work.addEventListener('focusin',e=>{
   if(slot!==team.active||!isMyController(team,id))focusPane(slot)
 })
 document.addEventListener('keydown',e=>{
-  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor)return
+  if(work.hidden||modal.open||$('#confirmDialog')?.open||menuSlot!==-1||inboxSlot!==-1||quickAnchor||moreAnchor||document.getElementById('alertsMenu')?.matches(':popover-open'))return
   if(e.altKey&&e.shiftKey&&e.code==='KeyI'){e.preventDefault();terminalAction('immersive')}
   if(e.altKey&&e.shiftKey&&e.code==='KeyV'){e.preventDefault();terminalAction('voice')}
   const {zoom}=team

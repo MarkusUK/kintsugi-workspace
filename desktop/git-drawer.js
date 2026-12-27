@@ -1,6 +1,7 @@
 'use strict'
 ;(function initGitDiffDrawer() {
   let drawer = null
+  let backdrop = null
   let statusData = null
   let selectedFile = null
   let diffData = null
@@ -9,15 +10,30 @@
   let errorText = ''
 
   function ensureDrawer() {
+    if (!backdrop || !backdrop.isConnected) {
+      backdrop = document.createElement('div')
+      backdrop.id = 'gitDiffBackdrop'
+      backdrop.hidden = true
+      backdrop.addEventListener('click', close)
+      document.body.append(backdrop)
+    }
     if (drawer && drawer.isConnected) return drawer
-    drawer = document.createElement('aside')
+    drawer = document.createElement('section')
     drawer.id = 'gitDiffDrawer'
+    drawer.setAttribute('role', 'complementary')
     drawer.setAttribute('aria-label', 'Git changes and diff')
     drawer.hidden = true
     document.body.append(drawer)
     drawer.addEventListener('click', event => {
       if (event.target.closest('[data-git-close]')) return close()
       if (event.target.closest('[data-git-refresh]')) return refresh()
+      if (event.target.closest('[data-git-copy]')) {
+        if (diffData?.diff) {
+          kin.copy(diffData.diff)
+          toast(`Copied diff for ${selectedFile?.path || 'file'}`)
+        }
+        return
+      }
       const fileBtn = event.target.closest('[data-git-file]')
       if (fileBtn) {
         const idx = Number(fileBtn.dataset.gitFile)
@@ -26,6 +42,12 @@
       }
     })
     return drawer
+  }
+
+  function splitPath(rel) {
+    const idx = rel.lastIndexOf('/')
+    if (idx === -1) return { name: rel, dir: '' }
+    return { name: rel.slice(idx + 1), dir: rel.slice(0, idx) }
   }
 
   function renderDiffHtml(raw) {
@@ -37,8 +59,8 @@
       else if (line.startsWith('@@')) cls = 'gdHunk'
       else if (line.startsWith('+')) cls = 'gdAdd'
       else if (line.startsWith('-')) cls = 'gdDel'
-      return `<span class="${cls}">${h(line)}</span>`
-    }).join('\n') + '</pre>'
+      return `<span class="${cls}">${h(line || ' ')}</span>`
+    }).join('') + '</pre>'
   }
 
   function paint() {
@@ -51,45 +73,61 @@
     el.innerHTML = `
       <div class="gitDrawerHead">
         <div class="gitDrawerTitle">
-          ${icon('branch')}
-          <strong>${h(repoLabel)}</strong>
-          ${statusData?.branch ? `<span class="gitBranchPill">${h(statusData.branch)}</span>` : ''}
-          ${statusData?.tracking ? `<span class="muted gitTrack">${h(statusData.tracking)}</span>` : ''}
+          <span class="gitTitleIcon">${icon('branch')}</span>
+          <div class="gitTitleMeta">
+            <strong>${h(repoLabel)}</strong>
+            <div class="gitTitleSub">
+              ${statusData?.branch ? `<span class="gitBranchPill">${h(statusData.branch)}</span>` : ''}
+              ${statusData?.tracking ? `<span class="gitTrack">${h(statusData.tracking)}</span>` : ''}
+              <span class="gitFileCount">${loadingStatus ? 'Checking…' : files.length ? `${files.length} changed file${files.length === 1 ? '' : 's'}` : 'Working tree clean'}</span>
+              ${statusData && (statusData.totalAdded || statusData.totalRemoved)
+                ? `<span class="gitTotals"><b class="gitPlus">+${statusData.totalAdded}</b><b class="gitMinus">-${statusData.totalRemoved}</b></span>`
+                : ''}
+            </div>
+          </div>
         </div>
-        <div class="row gitDrawerBtns">
+        <div class="gitDrawerBtns">
           <button type="button" class="tool" data-git-refresh title="Refresh git status" aria-label="Refresh git status">${icon('reset')}</button>
           <button type="button" class="tool" data-git-close title="Close (Esc)" aria-label="Close Git diff">${icon('close')}</button>
         </div>
       </div>
-      <div class="gitSummaryBar">
-        <span>${loadingStatus ? 'Checking git status…' : files.length ? `${files.length} changed file${files.length === 1 ? '' : 's'}` : 'Working tree clean'}</span>
-        ${statusData && (statusData.totalAdded || statusData.totalRemoved)
-          ? `<span class="gitTotals"><b class="gdAdd">+${statusData.totalAdded}</b> <b class="gdDel">-${statusData.totalRemoved}</b></span>`
-          : ''}
-      </div>
       ${errorText ? `<p class="warning gitErr">${h(errorText)}</p>` : ''}
       <div class="gitDrawerBody">
         <div class="gitFileList">
+          <div class="gitListHead">Changed files</div>
           ${files.length ? files.map((f, idx) => {
             const active = selectedFile && selectedFile.path === f.path
-            const statText = f.binary ? 'bin' : (f.added || f.removed ? `+${f.added} -${f.removed}` : '')
+            const parts = splitPath(f.path)
             return `<button type="button" class="gitFileRow${active ? ' active' : ''}" data-git-file="${idx}" title="${h(f.path)}">
               <span class="gitCode ${badgeColor(f.code)}">${h(f.code)}</span>
-              <span class="gitFilePath">${h(f.path)}</span>
-              ${f.staged ? '<span class="gitStagedTag">staged</span>' : ''}
-              ${statText ? `<span class="gitStat">${h(statText)}</span>` : ''}
+              <span class="gitFileNames">
+                <span class="gitFileName">${h(parts.name)}</span>
+                ${parts.dir ? `<span class="gitFileDir">${h(parts.dir)}</span>` : ''}
+              </span>
+              <span class="gitFileRight">
+                ${f.staged ? '<span class="gitStagedTag">staged</span>' : ''}
+                ${f.binary ? '<span class="gitStat">bin</span>' : (f.added || f.removed ? `<span class="gitStat"><b class="gitPlus">+${f.added}</b> <b class="gitMinus">-${f.removed}</b></span>` : '')}
+              </span>
             </button>`
-          }).join('') : `<p class="muted gitEmpty">${loadingStatus ? 'Loading…' : 'No uncommitted changes in this repository.'}</p>`}
+          }).join('') : `<p class="muted gitEmpty">${loadingStatus ? 'Loading git status…' : 'No uncommitted changes.'}</p>`}
         </div>
         <div class="gitDiffPane">
-          ${selectedFile ? `<div class="gitDiffFileHead"><code>${h(selectedFile.path)}</code>${diffData?.truncated ? '<span class="muted">Truncated</span>' : ''}</div>` : ''}
-          ${loadingDiff
-            ? '<p class="muted gitEmpty">Loading diff…</p>'
-            : diffData?.binary
-              ? '<p class="muted gitEmpty">Binary file changed.</p>'
-              : selectedFile
-                ? renderDiffHtml(diffData?.diff || '')
-                : '<p class="muted gitEmpty">Select a file above to inspect its diff.</p>'}
+          ${selectedFile ? `<div class="gitDiffFileHead">
+            <code>${h(selectedFile.path)}</code>
+            <div class="gitDiffHeadRight">
+              ${diffData?.truncated ? '<span class="gitTruncPill">Truncated</span>' : ''}
+              ${diffData?.diff && !diffData.binary ? `<button type="button" class="link gitCopyBtn" data-git-copy>${icon('copy')}Copy diff</button>` : ''}
+            </div>
+          </div>` : ''}
+          <div class="gitDiffScroll">
+            ${loadingDiff
+              ? '<p class="muted gitEmpty">Loading diff…</p>'
+              : diffData?.binary
+                ? '<p class="muted gitEmpty">Binary file changed — text preview unavailable.</p>'
+                : selectedFile
+                  ? renderDiffHtml(diffData?.diff || '')
+                  : '<p class="muted gitEmpty">Select a changed file to inspect its diff.</p>'}
+          </div>
         </div>
       </div>`
   }
@@ -140,12 +178,14 @@
       return
     }
     const el = ensureDrawer()
+    backdrop.hidden = false
     el.hidden = false
     refresh()
   }
 
   function close() {
     if (drawer) drawer.hidden = true
+    if (backdrop) backdrop.hidden = true
   }
 
   function toggle() {

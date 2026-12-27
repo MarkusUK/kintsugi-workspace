@@ -138,6 +138,7 @@ form:not(#new){display:block;margin:12px 0 0;padding:0;background:transparent;bo
 label{display:block;margin-bottom:12px;overflow-wrap:anywhere}
 main form select,textarea{margin-top:7px}
 input[type=checkbox]{accent-color:var(--accent);vertical-align:middle}
+input[type=checkbox],input[type=radio]{flex:none;width:auto;margin:0}
 dialog{width:min(590px,94vw);max-height:calc(100dvh - 2 * var(--bar-height) - 8px)}
 dialog input[type=checkbox]{display:inline;width:auto;margin:0}
 dialog label input:not([type=checkbox]),dialog select{margin-bottom:0}
@@ -253,8 +254,12 @@ dialog .row input{margin:7px 0}
 .termTag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;background:#142329;border:1px solid #2b4c58;color:#8be1f8;vertical-align:middle}
 .hint.terminalHint{border-color:#284651}
 .hint.terminalHint:hover{border-color:#6fd3ee}
-.bar,.bar .row{gap:5px;white-space:nowrap}
-.bar button{min-height:30px;padding:5px 8px;font-size:13px}
+.bar,.bar .row{gap:4px;white-space:nowrap}
+.bar button{min-height:28px;padding:4px 7px;font-size:13px}
+.bar .barTools .tool{width:30px;height:28px;min-height:0;padding:5px;color:var(--muted)}
+.bar .barTools .tool:hover,.bar .barTools .tool[aria-expanded="true"]{color:var(--accent);background:var(--chip)}
+.bar .barTools .tool .ico{width:16px;height:16px}
+.barDivider{width:1px;height:16px;background:var(--line);margin:0 3px;flex:none}
 .bar .tabSelect{min-height:0;padding:0 4px 0 8px;font-size:12px}
 .bar .tabClose{min-height:0;padding:0}
 .bar .quickTermBtn{min-height:0;padding:0 7px}
@@ -375,46 +380,96 @@ dialog .heading{overflow-wrap:anywhere}
 .strip [data-action^="closePane:"]:hover{color:#f1a68d}
 .bar .addPaneBtn{gap:5px;color:var(--accent)}
 .strip .paneInbox{height:21px;padding:0 6px;border-radius:5px;gap:4px;font-size:11px;font-weight:600;color:var(--muted)}
-.strip .paneInbox.hasUnread{background:#342a1b;border:1px solid #7c6338;color:var(--accent)}
-.strip .paneInbox.hasUnread:hover{background:#433520;border-color:var(--accent)}
+.strip .paneInbox.hasUnread{background:var(--chip);border:1px solid color-mix(in srgb,var(--accent) 48%,var(--line));color:var(--accent)}
+.strip .paneInbox.hasUnread:hover{background:color-mix(in srgb,var(--chip) 75%,var(--accent));border-color:var(--accent)}
 .strip .paneInbox .inboxCount{font-variant-numeric:tabular-nums;line-height:1}
 @container (width < 335px){.strip .state{display:none}.strip .switcher{margin-right:auto}}
 @container (width < 205px){.switcher .ico,.switcher span{display:none}}
-#sessionMenu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--panel);color:var(--text);width:340px;border:1px solid #645337;border-radius:9px;box-shadow:0 8px 20px #0009;font-size:13px}
-#sessionMenu>div,#sessionMenu form{display:flex;gap:4px}
-#sessionMenu button{padding:6px 9px;min-height:30px}
-#sessionMenu .swap{flex:1;justify-content:space-between;overflow-wrap:anywhere}
-#sessionMenu .swap span{color:var(--muted);font-size:12px;flex:none}
-#sessionMenu form{margin:4px 0 0;padding:6px 2px 2px;border-top:1px solid var(--line)}
-#sessionMenu select{padding:5px;margin:0}
-#sessionMenu form button{color:var(--accent)}
-#inboxMenu{position:fixed;inset:auto;margin:0;padding:0;background:linear-gradient(180deg,#221f1a,#181715);color:var(--text);width:min(390px,92vw);border:1px solid #6b5736;border-radius:11px;box-shadow:0 16px 42px #000b;font-size:13px;overflow:hidden}
-#inboxMenu:popover-open{display:flex;flex-direction:column}
-.inboxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:#1b1916}
-.inboxHead strong{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--accent);min-width:0}
-.inboxHead strong span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.inboxHead .ico{width:15px;height:15px}
-.inboxSummary{font-size:11px;color:var(--muted);flex:none}
+/* Unified workspace popovers (Session switcher, Kinbox, Quick terminal, Alerts, Workspace menu) */
+#sessionMenu,#inboxMenu,#quickTermMenu,#alertsMenu,#workspaceMoreMenu{
+  position:fixed;inset:auto;margin:0;padding:0;
+  background:linear-gradient(180deg,var(--panel),var(--bg));color:var(--text);
+  border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 18px 46px #000c,inset 0 1px color-mix(in srgb,var(--accent) 18%,transparent);
+  font-size:13px;overflow:hidden
+}
+#sessionMenu:popover-open,#inboxMenu:popover-open,#quickTermMenu:popover-open,#alertsMenu:popover-open,#workspaceMoreMenu:popover-open{
+  display:flex;flex-direction:column
+}
+.popHead{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
+  padding:10px 13px;border-bottom:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 84%,#000)
+}
+.popHead strong{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--accent);min-width:0}
+.popHead strong span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.popHead .ico{width:15px;height:15px}
+.popHeadActions{display:inline-flex;align-items:center;gap:2px;flex:none}
+.popMiniBtn{min-height:24px!important;padding:2px 7px!important;font-size:11.5px!important;font-weight:600}
+.popStatusTag{
+  display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;
+  font-size:11px;font-weight:600;color:var(--muted);flex:none;white-space:nowrap;
+  background:color-mix(in srgb,var(--bg) 70%,var(--line));border:1px solid var(--line)
+}
+.popStatusTag.accent{background:var(--chip);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--accent)}
+.popBody{padding:6px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.popMenuItem{
+  width:100%;min-height:34px;padding:6px 10px;gap:9px;border-radius:8px;
+  justify-content:flex-start;font-size:13px;color:var(--text)
+}
+.popMenuItem .ico{width:15px;height:15px;color:var(--muted)}
+.popMenuItem:hover:not(:disabled){background:var(--chip);color:var(--accent)}
+.popMenuItem:hover:not(:disabled) .ico,.popMenuItem.isActive .ico{color:var(--accent)}
+.popMenuItem.isActive{background:color-mix(in srgb,var(--chip) 65%,transparent);color:var(--accent)}
+.popMenuItem:disabled{opacity:.42;cursor:not-allowed}
+.popMenuItem.popDanger{color:#f1a68d}
+.popMenuItem.popDanger .ico{color:#f1a68d}
+.popMenuItem.popDanger:hover{background:#3a1f1a;color:#ffd0c4}
+.popHint{margin-left:auto;font-size:11px;color:var(--muted)}
+.popKbd{
+  margin-left:auto;padding:1px 6px;border-radius:5px;font:11px Consolas,monospace;
+  color:var(--muted);background:color-mix(in srgb,var(--bg) 75%,var(--line));border:1px solid var(--line)
+}
+.popSep{height:1px;background:var(--line);margin:4px 6px}
+.popEmpty{padding:18px 14px;text-align:center;font-size:12.5px;line-height:1.5;margin:0}
+
+#workspaceMoreMenu{width:254px}
+#quickTermMenu{width:210px}
+#quickTermMenu .quickChoice{color:#cbeaf4}
+#quickTermMenu .quickChoice .ico{color:#6fd3ee}
+#quickTermMenu .quickChoice:hover{background:#1d3944;color:#8be1f8}
+
+#sessionMenu{width:min(360px,92vw)}
+.sessionList{padding:6px;display:flex;flex-direction:column;gap:3px;overflow:auto}
+.sessionRow{display:flex;align-items:center;gap:4px}
+#sessionMenu .swap{flex:1;min-width:0;min-height:34px;padding:6px 9px;gap:8px;justify-content:flex-start;border-radius:8px}
+#sessionMenu .swap .ico{width:14px;height:14px;color:var(--muted)}
+#sessionMenu .sessionName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#sessionMenu .swap .popStatusTag{margin-left:auto}
+.sessionEndBtn{min-height:30px;padding:4px 9px;font-size:12px;border-radius:7px;flex:none}
+.sessionNewForm{margin:0;padding:10px 12px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 60%,var(--panel));display:flex;flex-direction:column;gap:7px}
+.sessionNewLabel{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.sessionNewRow{display:flex;align-items:center;gap:8px}
+.sessionNewRow select{flex:1;min-width:0;margin:0;padding:7px 9px;border-radius:7px;background:var(--bg);border:1px solid var(--line);color:var(--text);font-size:13px}
+.sessionStartBtn{min-height:34px;padding:6px 14px;font-size:13px;flex:none}
+
+#inboxMenu{width:min(400px,92vw)}
 .inboxList{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
-.inboxItem{padding:10px;border-radius:8px;border:1px solid var(--line);background:#151412}
-.inboxItem.awaiting{border-color:#6b5736;background:#1e1b16}
+.inboxItem{padding:10px 11px;border-radius:9px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 65%,var(--panel))}
+.inboxItem.awaiting{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--chip) 38%,var(--bg))}
 .inboxMeta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px}
 .inboxMeta b{color:var(--accent)}
 .inboxMeta span{color:var(--text);font-weight:600}
 .inboxMeta time{margin-left:auto;font-size:11px}
 .inboxState{font-size:10px;padding:1px 6px;border-radius:999px;font-style:normal}
-.inboxState.awaiting{background:#342a1b;color:var(--accent)}
+.inboxState.awaiting{background:var(--chip);color:var(--accent)}
 .inboxState.prompted{background:#182b33;color:#8be1f8}
 .inboxState.read{background:#1c2d23;color:var(--green)}
-.inboxPreview{margin:0 0 8px;padding:8px 9px;border-radius:6px;background:#10100f;border:1px solid #2b2926;color:#e8e2d6;font:12px/1.45 "Cascadia Mono",Consolas,monospace;max-height:92px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.inboxPreview{margin:0 0 8px;padding:8px 10px;border-radius:7px;background:#10100f;border:1px solid var(--line);color:#e8e2d6;font:12px/1.45 "Cascadia Mono",Consolas,monospace;max-height:96px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .inboxActions{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .inboxWakeBtn{min-height:28px;padding:4px 10px;font-size:12px;gap:6px}
 .inboxWakeBtn .ico{width:13px;height:13px}
 .inboxActions .link{min-height:26px;padding:4px 8px;font-size:12px}
-.inboxEmpty{padding:14px 8px;text-align:center}
-#quickTermMenu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--panel);color:var(--text);min-width:175px;border:1px solid #3c6979;border-radius:9px;box-shadow:0 8px 20px #0009;font-size:13px}
-#quickTermMenu .quickChoice{width:100%;justify-content:flex-start;min-height:32px;padding:6px 10px;gap:8px;color:#cbeaf4}
-#quickTermMenu .quickChoice:hover{background:#1d3944;color:#8be1f8}
 .hint+.hint{margin-top:8px}
 #workspace .bar .row{flex-wrap:nowrap}
 .bar strong,.bar>.muted{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
@@ -500,9 +555,9 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 }
 #voiceDock{
   position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:45;
-  width:min(660px,calc(100vw - 32px));padding:14px 16px;border-radius:14px;
-  border:1px solid #6b5736;background:linear-gradient(180deg,#23201a,#171613);
-  box-shadow:0 22px 60px #000c,inset 0 1px #e7bf7828;backdrop-filter:blur(10px);
+  width:min(660px,calc(100vw - 32px));padding:13px 15px;border-radius:14px;
+  border:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--bg));
+  box-shadow:0 22px 60px #000c,inset 0 1px color-mix(in srgb,var(--accent) 20%,transparent);backdrop-filter:blur(10px);
   display:flex;flex-direction:column;gap:10px
 }
 .voiceHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -547,32 +602,46 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 .accentSwatch i{width:10px;height:10px;border-radius:50%;flex:none}
 .accentSwatch:has(input:checked){border-color:var(--accent);background:var(--chip);color:var(--accent);font-weight:600}
 
-/* Agent finished / inbox alerts popover & Bell badge */
+/* Agent finished / Kinbox alerts popover & Bell badge */
 [data-action="alerts"]{position:relative}
 [data-action="alerts"].alertsMuted{opacity:.52}
 [data-action="alerts"].hasAlerts::after{
-  content:attr(data-unread);position:absolute;top:2px;right:2px;min-width:14px;height:14px;padding:0 3px;
+  content:attr(data-unread);position:absolute;top:1px;right:1px;min-width:14px;height:14px;padding:0 3px;
   border-radius:999px;background:var(--accent);color:var(--on);font:700 9.5px/14px system-ui,sans-serif;text-align:center
 }
-#alertsMenu{
-  position:fixed;inset:auto;margin:0;padding:0;width:min(360px,92vw);overflow:hidden;
-  background:linear-gradient(180deg,var(--panel),var(--bg));color:var(--text);
-  border:1px solid var(--line);border-radius:11px;box-shadow:0 16px 42px #000b;font-size:13px
+#alertsMenu{width:min(380px,92vw)}
+.alertsPrefs{padding:8px 12px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+.alertPrefRow{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:7px 4px;margin:0;border-radius:7px;cursor:pointer
 }
-#alertsMenu:popover-open{display:flex;flex-direction:column}
-.alertsPrefs{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
-.alertsPrefs label{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;cursor:pointer}
-.alertsNotifRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.alertsNotifRow .muted{font-size:11px}
-.alertsEnableNotif,.alertsTestBtn{min-height:26px!important;padding:3px 9px!important;font-size:12px!important}
-.alertsList{overflow:auto;padding:6px;display:flex;flex-direction:column;gap:4px}
-.alertRow{width:100%;justify-content:space-between;align-items:flex-start;gap:10px;padding:8px 9px;border-radius:8px;min-height:0;text-align:left}
-.alertRow strong{display:block;font-size:13px;color:var(--text)}
-.alertSub{display:block;font-size:11.5px;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:400;margin-top:2px}
-.alertRow time{font-size:11px;color:var(--muted);flex:none}
+.alertPrefRow+.alertPrefRow{border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.alertPrefRow.isDisabled{opacity:.52}
+.alertPrefText{display:flex;flex-direction:column;gap:1px;min-width:0;margin:0;cursor:pointer}
+.alertPrefText strong{font-size:13px;font-weight:600;color:var(--text)}
+.alertPrefText small{
+  display:block;font-size:11.5px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)
+}
+.alertPrefRow input[type=checkbox]{width:16px;height:16px;flex:none;cursor:pointer}
+.alertsEnableNotif{
+  min-height:28px!important;padding:4px 11px!important;font-size:12px!important;
+  border:1px solid var(--line);background:var(--chip);color:var(--accent);flex:none
+}
+.alertsSectionHead{
+  display:flex;align-items:center;justify-content:space-between;padding:8px 13px 4px;
+  font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)
+}
+.alertsList{overflow:auto;padding:4px 6px 8px;display:flex;flex-direction:column;gap:3px}
+.alertRow{width:100%;justify-content:flex-start;align-items:flex-start;gap:9px;padding:8px 9px;border-radius:8px;min-height:0;text-align:left}
+.alertDot{width:7px;height:7px;border-radius:50%;margin-top:6px;flex:none;background:var(--green)}
+.alertDot.inbox{background:var(--accent)}
+.alertRowBody{flex:1;min-width:0}
+.alertRowBody strong{display:block;font-size:12.5px;color:var(--text)}
+.alertSub{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35;overflow-wrap:anywhere}
+.alertRow time{font-size:11px;color:var(--muted);flex:none;margin-top:1px}
 
 /* Voice attach image button, Reopen last workspaces card, and Git Diff slide-over drawer */
-.voiceAttachBtn{width:36px;min-height:36px;padding:6px;border:1px solid var(--line);background:#201e1b;color:var(--accent)}
+.voiceAttachBtn{width:36px;min-height:36px;padding:6px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 80%,var(--bg));color:var(--accent)}
 .voiceAttachBtn .ico{width:17px;height:17px}
 .reopenCard{
   padding:15px 16px;margin-bottom:10px;border-radius:11px;
@@ -581,71 +650,104 @@ dialog:has(#workspacePicker) .heading,dialog:has(#launch) .heading{margin-top:0}
 }
 .reopenInfo strong{display:block;color:var(--text);font-size:14px;margin-bottom:3px}
 .reopenInfo .muted{font-size:12.5px;overflow-wrap:anywhere}
+#gitDiffBackdrop{
+  position:fixed;inset:var(--bar-height) 0 0 0;z-index:41;
+  background:#07070678;backdrop-filter:blur(2px)
+}
 #gitDiffDrawer{
   position:fixed;top:var(--bar-height);right:0;bottom:0;z-index:42;
-  width:min(740px,92vw);height:calc(100dvh - var(--bar-height));
-  padding:0;border-left:1px solid var(--line);border-right:0;
-  background:var(--bg);box-shadow:-18px 0 48px #000b;
+  width:min(900px,94vw);height:calc(100dvh - var(--bar-height));
+  padding:0;border-left:1px solid var(--line);
+  background:var(--bg);box-shadow:-22px 0 54px #000c;
   display:flex;flex-direction:column;overflow:hidden
 }
 .gitDrawerHead{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
-  padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;
+  padding:11px 14px;background:var(--panel);border-bottom:1px solid var(--line)
 }
-.gitDrawerTitle{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px}
-.gitDrawerTitle strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitDrawerTitle{display:flex;align-items:center;gap:10px;min-width:0}
+.gitTitleIcon{
+  width:32px;height:32px;border-radius:8px;flex:none;display:grid;place-items:center;
+  background:var(--chip);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line))
+}
+.gitTitleIcon .ico{width:16px;height:16px}
+.gitTitleMeta{display:flex;flex-direction:column;gap:3px;min-width:0}
+.gitTitleMeta strong{font-size:14px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitTitleSub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
 .gitBranchPill{
-  padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;
-  background:var(--chip);border:1px solid var(--line);color:var(--accent);white-space:nowrap
+  padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;
+  background:var(--chip);border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));color:var(--accent);white-space:nowrap
 }
-.gitTrack{font-size:11.5px;white-space:nowrap}
-.gitDrawerBtns{gap:4px;flex:none}
-.gitDrawerBtns .tool{width:30px;height:30px;min-height:0;padding:5px}
-.gitSummaryBar{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
-  padding:7px 14px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);background:#141413
-}
-.gitTotals{display:inline-flex;gap:8px;font-family:Consolas,monospace}
+.gitTrack,.gitFileCount{white-space:nowrap}
+.gitTotals{display:inline-flex;gap:6px;font:600 11.5px Consolas,monospace}
+.gitPlus{color:#93e4b2}
+.gitMinus{color:#f7a28c}
+.gitDrawerBtns{display:inline-flex;align-items:center;gap:4px;flex:none}
+.gitDrawerBtns .tool{width:30px;height:30px;min-height:0;padding:5px;color:var(--muted)}
+.gitDrawerBtns .tool:hover{color:var(--accent)}
 .gitErr{margin:10px 14px 0;padding:10px 12px;font-size:13px}
 .gitDrawerBody{flex:1;min-height:0;display:flex;flex-direction:column}
 .gitFileList{
-  max-height:34%;min-height:84px;overflow-y:auto;flex:none;
-  padding:6px 8px;border-bottom:1px solid var(--line);background:#131312;display:flex;flex-direction:column;gap:2px
+  max-height:34%;min-height:92px;overflow-y:auto;flex:none;
+  padding:8px;border-bottom:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 55%,var(--bg));
+  display:flex;flex-direction:column;gap:2px
+}
+.gitListHead{
+  padding:2px 8px 6px;font-size:11px;font-weight:600;text-transform:uppercase;
+  letter-spacing:.08em;color:var(--muted)
 }
 .gitFileRow{
-  width:100%;min-height:32px;padding:4px 8px;gap:8px;justify-content:flex-start;
-  font-size:12.5px;border-radius:6px;color:var(--text)
+  width:100%;min-height:34px;padding:6px 8px;gap:8px;justify-content:flex-start;align-items:center;
+  font-size:12.5px;border-radius:7px;color:var(--text)
 }
 .gitFileRow.active{background:var(--chip);color:var(--accent)}
 .gitCode{
-  width:18px;height:18px;border-radius:4px;flex:none;display:inline-grid;place-items:center;
+  width:19px;height:19px;border-radius:5px;flex:none;display:inline-grid;place-items:center;
   font:700 11px/1 Consolas,monospace
 }
 .gitCode.add{background:#1b3526;color:#93e4b2}
 .gitCode.mod{background:#352b18;color:#f0c674}
 .gitCode.del{background:#3a1f1c;color:#f4a28c}
-.gitFilePath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-family:Consolas,monospace}
+.gitFileNames{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.25}
+.gitFileName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:Consolas,monospace;font-size:12.5px}
+.gitFileDir{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
+.gitFileRight{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:auto}
 .gitStagedTag{
   padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;
   background:#1b3526;color:#93e4b2;flex:none
 }
-.gitStat{margin-left:auto;font:11px Consolas,monospace;color:var(--muted);flex:none}
-.gitDiffPane{flex:1;min-height:0;overflow:auto;background:#0d0d0c;padding:0}
+.gitStat{font:11px Consolas,monospace;color:var(--muted);flex:none;white-space:nowrap}
+.gitDiffPane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:#0c0c0b}
 .gitDiffFileHead{
-  position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:7px 14px;background:#161614;border-bottom:1px solid var(--line);font-size:12px
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 14px;background:color-mix(in srgb,var(--panel) 80%,#000);
+  border-bottom:1px solid var(--line);font-size:12px
 }
-.gitDiffCode{
-  margin:0;padding:10px 0 24px;font:12.5px/1.5 "Cascadia Mono",Consolas,monospace;
-  white-space:pre;overflow-x:auto
+.gitDiffFileHead code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:12.5px}
+.gitDiffHeadRight{display:inline-flex;align-items:center;gap:8px;flex:none}
+.gitTruncPill{padding:1px 7px;border-radius:999px;font-size:10.5px;background:var(--chip);color:var(--accent)}
+.gitCopyBtn{min-height:24px!important;padding:2px 8px!important;font-size:11.5px!important;gap:5px}
+.gitCopyBtn .ico{width:13px;height:13px}
+.gitDiffScroll{flex:1;min-height:0;overflow:auto}
+#gitDiffDrawer .gitDiffCode{
+  margin:0;padding:10px 0 28px;font:12.5px/1.55 "Cascadia Mono",Consolas,monospace;
+  white-space:pre;overflow:visible
 }
-.gitDiffCode>span{display:block;padding:0 14px;min-width:max-content}
-.gdAdd{color:#9ae6b4;background:#142b1d}
-.gdDel{color:#fca591;background:#301815}
-.gdHunk{color:var(--accent);background:#1b1a17;padding-block:2px}
-.gdMeta{color:var(--muted)}
-.gdCtx{color:#dcd6ca}
-.gitEmpty{padding:20px 14px;text-align:center;font-size:13px;margin:0}
+#gitDiffDrawer .gitDiffCode>span{display:block;padding:0 14px;min-width:max-content}
+#gitDiffDrawer .gitDiffCode>span.gdAdd{color:#9be6b6;background:#132a1d}
+#gitDiffDrawer .gitDiffCode>span.gdDel{color:#ffa492;background:#321816}
+#gitDiffDrawer .gitDiffCode>span.gdHunk{color:var(--accent);background:color-mix(in srgb,var(--chip) 55%,#141413);padding-block:3px;margin-top:4px}
+#gitDiffDrawer .gitDiffCode>span.gdMeta{color:var(--muted)}
+#gitDiffDrawer .gitDiffCode>span.gdCtx{color:#e2dcd1}
+.gitEmpty{padding:24px 16px;text-align:center;font-size:13px;margin:0}
+@media(min-width:760px){
+  .gitDrawerBody{flex-direction:row}
+  .gitFileList{
+    width:260px;max-height:none;min-height:0;height:100%;
+    border-bottom:0;border-right:1px solid var(--line)
+  }
+}
 .term.dropImageTarget{position:relative}
 .term.dropImageTarget::after{
   content:attr(data-drop-label);position:absolute;inset:8px;z-index:12;pointer-events:none;

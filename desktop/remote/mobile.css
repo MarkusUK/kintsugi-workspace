@@ -115,9 +115,10 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
 .remoteBarHostPill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  margin-right: 2px;
   border-radius: 999px;
   border: 1px solid var(--remote-line);
   background: var(--chip);
@@ -127,12 +128,20 @@ html[data-remote-accent="vermilion"] .remoteClient .hero .picture {
   letter-spacing: .02em;
   white-space: nowrap;
   flex: none;
-  max-width: 140px;
+  max-width: 120px;
 }
 .remoteBarHostPill span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 1080px) {
+  .remoteBarHostPill {
+    padding: 0 6px;
+  }
+  .remoteBarHostPill span {
+    display: none;
+  }
 }
 
 /* Skinned Remote PC Folder Browser modal */

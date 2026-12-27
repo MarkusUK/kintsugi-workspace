@@ -141,35 +141,62 @@
   function paintMenu() {
     const notifSupported = typeof Notification !== 'undefined'
     const notifPerm = notifSupported ? Notification.permission : 'unsupported'
-    const notifStatus = !notifSupported ? 'Unavailable in this browser'
+    const notifBadge = !notifSupported ? 'Unavailable'
       : notifPerm === 'granted' ? 'Allowed'
-      : notifPerm === 'denied' ? 'Blocked in browser settings'
-      : 'Click Enable to allow popups'
+      : notifPerm === 'denied' ? 'Blocked'
+      : ''
 
     menu.innerHTML = `
-      <div class="inboxHead">
+      <div class="popHead">
         <strong>${icon('bell')}<span>Agent alerts</span></strong>
-        <button type="button" class="link alertsTestBtn" id="alertsTestChime">Test chime</button>
+        <div class="popHeadActions">
+          <button type="button" class="link popMiniBtn" id="alertsTestChime">Test chime</button>
+          ${history.length ? '<button type="button" class="link popMiniBtn" id="alertsClear">Clear</button>' : ''}
+        </div>
       </div>
       <div class="alertsPrefs">
-        <label><input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}> Alert when an agent finishes or receives Kinbox mail</label>
-        <label><input type="checkbox" id="alertsSound" ${prefs.sound ? 'checked' : ''} ${prefs.enabled ? '' : 'disabled'}> Play gentle chime</label>
-        <div class="alertsNotifRow">
-          <label><input type="checkbox" id="alertsNotify" ${prefs.notify ? 'checked' : ''} ${prefs.enabled && notifPerm === 'granted' ? '' : 'disabled'}> Browser notifications</label>
-          ${notifSupported && notifPerm === 'default' ? '<button type="button" class="plain alertsEnableNotif" id="alertsAskPerm">Enable</button>' : `<span class="muted">${h(notifStatus)}</span>`}
+        <label class="alertPrefRow">
+          <span class="alertPrefText"><strong>Notify when ready</strong><small>Agent finishes a turn or gets Kinbox mail</small></span>
+          <input type="checkbox" id="alertsEnabled" ${prefs.enabled ? 'checked' : ''}>
+        </label>
+        <label class="alertPrefRow${prefs.enabled ? '' : ' isDisabled'}">
+          <span class="alertPrefText"><strong>Play chime</strong><small>Soft harmonic bell in this tab</small></span>
+          <input type="checkbox" id="alertsSound" ${prefs.sound ? 'checked' : ''} ${prefs.enabled ? '' : 'disabled'}>
+        </label>
+        <div class="alertPrefRow${prefs.enabled ? '' : ' isDisabled'}">
+          <label class="alertPrefText" for="alertsNotify"><strong>Desktop notifications</strong><small>${notifSupported && notifPerm === 'denied' ? 'Unblock in browser site settings' : 'Show OS popup when tab is in background'}</small></label>
+          ${notifSupported && notifPerm === 'default'
+            ? '<button type="button" class="plain alertsEnableNotif" id="alertsAskPerm">Enable</button>'
+            : notifPerm === 'granted'
+              ? `<input type="checkbox" id="alertsNotify" ${prefs.notify ? 'checked' : ''} ${prefs.enabled ? '' : 'disabled'}>`
+              : `<span class="popStatusTag">${h(notifBadge)}</span>`}
         </div>
+      </div>
+      <div class="alertsSectionHead">
+        <span>Recent alerts</span>
+        ${history.length ? `<span class="muted">${history.length}</span>` : ''}
       </div>
       <div class="alertsList">
         ${history.length ? history.map((item, idx) => `
           <button type="button" class="alertRow" data-alert-idx="${idx}">
-            <span><strong>${h(item.title)}</strong><small class="alertSub">${h(item.body)}</small></span>
+            <i class="alertDot ${item.kind === 'inbox' ? 'inbox' : 'idle'}" aria-hidden="true"></i>
+            <span class="alertRowBody"><strong>${h(item.title)}</strong><span class="alertSub">${h(item.body)}</span></span>
             <time>${h(clock(item.at))}</time>
-          </button>`).join('') : '<p class="muted inboxEmpty">No alerts yet. You will be pinged when an agent finishes a turn.</p>'}
+          </button>`).join('') : '<p class="muted popEmpty">No alerts yet — you’ll be pinged when an agent finishes a turn or receives Kinbox mail.</p>'}
       </div>`
 
     menu.querySelector('#alertsTestChime').onclick = () => {
       playChime('idle')
       toast('Chime played')
+    }
+    const clearBtn = menu.querySelector('#alertsClear')
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        history.length = 0
+        unreadCount = 0
+        updateBellButtons()
+        paintMenu()
+      }
     }
     menu.querySelector('#alertsEnabled').onchange = e => {
       prefs.enabled = !!e.target.checked
@@ -182,9 +209,12 @@
       savePrefs()
       if (prefs.sound) playChime('idle')
     }
-    menu.querySelector('#alertsNotify').onchange = e => {
-      prefs.notify = !!e.target.checked
-      savePrefs()
+    const notifyBox = menu.querySelector('#alertsNotify')
+    if (notifyBox) {
+      notifyBox.onchange = e => {
+        prefs.notify = !!e.target.checked
+        savePrefs()
+      }
     }
     const askBtn = menu.querySelector('#alertsAskPerm')
     if (askBtn) {
@@ -194,9 +224,9 @@
           if (result === 'granted') {
             prefs.notify = true
             savePrefs()
-            toast('Browser notifications enabled')
+            toast('Desktop notifications enabled')
           } else {
-            toast('Browser notifications not granted')
+            toast('Desktop notifications not granted')
           }
           paintMenu()
         } catch {}

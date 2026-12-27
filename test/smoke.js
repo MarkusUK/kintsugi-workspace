@@ -47,7 +47,13 @@ async function smoke() {
     const p=await app.firstWindow()
     p.on('pageerror',err=>{errors.push(err.message);console.error(err.message)})
     p.setDefaultTimeout(9000)
-    const click=action=>p.locator(`[data-action="${action}"]:visible`).first().click()
+    const menuActions=new Set(['addPane','history','immersive','fullscreen','stop'])
+    const click=async action=>{
+      if(menuActions.has(action)&&!await p.locator(`[data-action="${action}"]:visible`).count()){
+        await p.locator('[data-action="workspaceMore"]:visible').first().click()
+      }
+      await p.locator(`[data-action="${action}"]:visible`).first().click()
+    }
     const acceptConfirm=()=>p.locator('#confirmDialog .confirmActions [data-confirm="accept"]').click()
     const cancelConfirm=()=>p.locator('#confirmDialog .confirmActions [data-confirm="cancel"]').click()
     const windowState=()=>app.evaluate(({BrowserWindow})=>{

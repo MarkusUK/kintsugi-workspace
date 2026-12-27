@@ -25,7 +25,9 @@ const icons = {
   terminal:'M4 5l7 7-7 7m9 0h8', code:'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
   mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8',
   power:'M12 3v8M18.36 6.64a9 9 0 1 1-12.73 0',
-  image:'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M9 9.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0'
+  image:'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M9 9.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0',
+  more:'M6 12a1 1 0 1 0-.01 0M12 12a1 1 0 1 0-.01 0M18 12a1 1 0 1 0-.01 0',
+  copy:'M9 9h11v11H9zM5 15H4V4h11v1'
 }
 const icon = name => `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
 const btn = (action,label,cls='',title='') => `<button type="button" class="${cls}" data-action="${action}" ${title?`title="${escapeText(title)}" aria-label="${escapeText(title)}"`:''}>${label}</button>`

@@ -188,7 +188,7 @@ test('remote server enforces auth, replays headless terminal snapshots, leases r
     log: fakeLog,
     github: fakeGithub,
     whisper: fakeWhisper,
-    appVersion: '0.1.2-test'
+    appVersion: '0.2.0-test'
   })
 
   const status = await remote.start(0)
@@ -497,7 +497,7 @@ test('remote git endpoints, image upload, and last-session snapshot persist clea
     auth,
     log: { snapshot: async () => ({ entries: [], repos: [], settings: {} }), change: async () => ({ ok: true }) },
     github: { projectOrigin: async () => null, publicIssues: async () => ({ issues: [] }) },
-    appVersion: '0.1.2-test'
+    appVersion: '0.2.0-test'
   })
   const { address: baseUrl } = await remote.start(0)
   t.after(async () => {

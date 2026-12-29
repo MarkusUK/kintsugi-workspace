@@ -25,6 +25,7 @@ if ('serviceWorker' in navigator) {
   let reconnectDelay = 600
   let reconnectTimer = null
   let pingTimer = null
+  let pongTimer = null
   let deviceInfo = null
   let remoteHostInfo = {
     label: 'Remote PC',
@@ -249,6 +250,18 @@ if ('serviceWorker' in navigator) {
     return false
   }
 
+  function sendHealthPing(socket, timeoutMs = 6000) {
+    if (!socket || socket !== ws || socket.readyState !== WebSocket.OPEN) return
+    if (pongTimer) return
+    if (!wsSend({ type: 'ping' })) return
+    pongTimer = setTimeout(() => {
+      pongTimer = null
+      if (ws === socket) {
+        try { socket.close() } catch {}
+      }
+    }, timeoutMs)
+  }
+
   function connectWs() {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
@@ -262,14 +275,22 @@ if ('serviceWorker' in navigator) {
       reconnectDelay = 600
       setConnState('connected')
       clearInterval(pingTimer)
-      pingTimer = setInterval(() => wsSend({ type: 'ping' }), 20000)
+      clearTimeout(pongTimer)
+      pongTimer = null
+      pingTimer = setInterval(() => sendHealthPing(socket, 6000), 15000)
     })
 
     socket.addEventListener('message', event => {
+      if (ws === socket && pongTimer) {
+        clearTimeout(pongTimer)
+        pongTimer = null
+      }
       let msg
       try { msg = JSON.parse(event.data) } catch { return }
       if (!msg || typeof msg !== 'object') return
       switch (msg.type) {
+        case 'pong':
+          break
         case 'hello':
           clientId = msg.clientId || ''
           deviceInfo = msg.device || deviceInfo
@@ -320,7 +341,9 @@ if ('serviceWorker' in navigator) {
 
     socket.addEventListener('close', event => {
       clearInterval(pingTimer)
+      clearTimeout(pongTimer)
       pingTimer = null
+      pongTimer = null
       if (ws === socket) ws = null
       if (event.code === 4001) {
         try { localStorage.removeItem('kin.remoteToken.v1') } catch {}
@@ -339,12 +362,14 @@ if ('serviceWorker' in navigator) {
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (!ws || ws.readyState !== WebSocket.OPEN)) {
-      connectWs()
+    if (!document.hidden) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
+      else sendHealthPing(ws, 4000)
     }
   })
   window.addEventListener('online', () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
+    else sendHealthPing(ws, 4000)
   })
 
   async function remoteConfirm(options) {
@@ -415,6 +440,7 @@ if ('serviceWorker' in navigator) {
     workspaceLayout: (workspace, patch) => api('/api/workspaces/layout', 'POST', { workspace, ...patch }),
     workspaceState: listen('workspace:state'),
     snapshot: (workspace, id) => api(`/api/workspaces/${workspace}/sessions/${id}/snapshot`),
+    resync: (workspace, id) => api('/api/workspaces/session/resync', 'POST', { workspace, id }),
     claimResize: (workspace, id, cols, rows) => {
       wsSend({ type: 'pty:claimResize', workspace, id, cols, rows })
     },

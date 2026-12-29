@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('kin', {
   workspaceList: call('workspace:list'), workspaceLayout: call('workspace:layout'),
   workspaceState: listen('workspace:state'),
   snapshot: call('pty:snapshot'),
+  resync: call('pty:resync'),
   claimResize: (workspace, id, cols, rows) => ipcRenderer.send('pty:claimResize', workspace, id, cols, rows),
   resized: listen('pty:resized'),
   promptInbox: call('inbox:prompt'),

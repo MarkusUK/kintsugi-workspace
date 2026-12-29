@@ -604,6 +604,13 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
         })
       }
 
+      if (req.method === 'POST' && pathname === '/api/workspaces/session/resync') {
+        const body = await readJsonBody(req, 16 * 1024)
+        const snap = host.resyncSession(Number(body.workspace), Number(body.id))
+        if (!snap) return sendJson(res, 404, { error: 'Session not found' })
+        return sendJson(res, 200, snap)
+      }
+
       if (req.method === 'POST' && pathname === '/api/workspaces/layout') {
         const body = await readJsonBody(req)
         return sendJson(res, 200, { ok: host.updateLayout(Number(body.workspace), body) })

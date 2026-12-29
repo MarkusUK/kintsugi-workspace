@@ -11,7 +11,9 @@ const { branch, local } = require('./branch')
 
 const PTY_HIGH_WATER = 256 * 1024
 const PTY_LOW_WATER = 64 * 1024
+const PTY_PAUSE_TIMEOUT_MS = 2500
 const HEADLESS_SCROLLBACK = 2500
+const TRACKED_DEC_MODES = new Set([1000, 1002, 1003, 1004, 1006, 1007])
 const INBOX_PREVIEW_LIMIT = 400
 const LAYOUT_PANES = {
   single: ['Terminal'],
@@ -186,7 +188,8 @@ function createWorkspaceHost({
   idleQuietMs = 4500,
   minWorkMs = 6000,
   minWorkBytes = 320,
-  attentionQuietMs = 750
+  attentionQuietMs = 750,
+  ptyPauseTimeoutMs = PTY_PAUSE_TIMEOUT_MS
 } = {}) {
   const emitter = new EventEmitter()
   const commands = commandMap || providers()
@@ -549,11 +552,14 @@ function createWorkspaceHost({
       controllerId: meta.controllerId || 'desktop',
       desktopUnacked: 0,
       paused: false,
+      pauseTimer: null,
       queue: '',
       timer: null,
       attentionTimer: null,
       oscBuffer: '',
       oscNotifyBuffer: '',
+      modeBuffer: '',
+      decModes: new Set(),
       acknowledgedSig: '',
       acknowledgedAt: 0
     }
@@ -565,6 +571,49 @@ function createWorkspaceHost({
     w.lastInputEnter[id] = false
     w.busyUntil[id] = 0
     w.attention[id] = null
+
+    function pausePtyWithWatchdog() {
+      if (rec.paused) return
+      try { rec.pty.pause(); rec.paused = true } catch { return }
+      clearTimeout(rec.pauseTimer)
+      rec.pauseTimer = setTimeout(() => {
+        rec.pauseTimer = null
+        if (w.terminals.get(id) !== rec || !rec.paused) return
+        // Safety valve: never let a throttled, detached, or screen-locked desktop renderer freeze ConPTY.
+        rec.desktopUnacked = 0
+        rec.paused = false
+        try { rec.pty.resume() } catch {}
+      }, ptyPauseTimeoutMs)
+      rec.pauseTimer.unref?.()
+    }
+
+    function trackDecPrivateModes(chunk) {
+      if (!chunk.includes('\x1b') && !rec.modeBuffer) return
+      const combined = rec.modeBuffer + chunk
+      rec.modeBuffer = ''
+      const regex = /\x1b(?:\[\?([0-9;]+)([hl])|c|\[!p)/g
+      let match
+      let lastEnd = 0
+      while ((match = regex.exec(combined))) {
+        lastEnd = regex.lastIndex
+        if (!match[1]) {
+          rec.decModes.clear()
+          continue
+        }
+        const enable = match[2] === 'h'
+        for (const raw of match[1].split(';')) {
+          const code = Number(raw)
+          if (!TRACKED_DEC_MODES.has(code)) continue
+          if (enable) rec.decModes.add(code)
+          else rec.decModes.delete(code)
+        }
+      }
+      const tail = combined.slice(lastEnd)
+      const partialIdx = tail.lastIndexOf('\x1b')
+      if (partialIdx !== -1 && tail.length - partialIdx < 64) {
+        rec.modeBuffer = tail.slice(partialIdx)
+      }
+    }
 
     function extractOsc9Directory(chunk) {
       // Track OSC 9;9;<cwd> emitted by our PowerShell prompt even when no renderer is open.
@@ -625,10 +674,11 @@ function createWorkspaceHost({
         if (desktopAttached) {
           rec.desktopUnacked += data.length
           if (!rec.paused && rec.desktopUnacked >= PTY_HIGH_WATER) {
-            try { rec.pty.pause(); rec.paused = true } catch {}
+            pausePtyWithWatchdog()
           }
         }
         try { rec.headless.write(data) } catch {}
+        trackDecPrivateModes(data)
         extractOsc9Directory(data)
         extractOscAttention(data)
         if (isWorkOutput(w, id, data)) {
@@ -647,7 +697,7 @@ function createWorkspaceHost({
       if (w.terminals.get(id) !== rec) return
       rec.queue += chunk
       if (desktopAttached && rec.queue.length >= PTY_HIGH_WATER && !rec.paused) {
-        try { rec.pty.pause(); rec.paused = true } catch {}
+        pausePtyWithWatchdog()
       }
       if (!rec.timer) rec.timer = setTimeout(flush, 12)
     })
@@ -655,6 +705,7 @@ function createWorkspaceHost({
     ptyTerm.onExit(({ exitCode }) => {
       clearTimeout(rec.timer)
       clearTimeout(rec.attentionTimer)
+      clearTimeout(rec.pauseTimer)
       if (w.terminals.get(id) !== rec) return
       flush()
       try { rec.connection?.close() } catch {}
@@ -708,6 +759,7 @@ function createWorkspaceHost({
   function disposeTermRecord(rec) {
     clearTimeout(rec.timer)
     clearTimeout(rec.attentionTimer)
+    clearTimeout(rec.pauseTimer)
     try { rec.connection?.close() } catch {}
     rec.connection = null
     try { rec.pty.kill() } catch {}
@@ -922,7 +974,10 @@ function createWorkspaceHost({
     if (clientId === 'desktop') {
       rec.desktopUnacked = Math.max(0, (rec.desktopUnacked || 0) - bytes)
       if (rec.paused && rec.desktopUnacked <= PTY_LOW_WATER) {
-        try { rec.pty.resume(); rec.paused = false } catch {}
+        clearTimeout(rec.pauseTimer)
+        rec.pauseTimer = null
+        rec.paused = false
+        try { rec.pty.resume() } catch {}
       }
     }
   }
@@ -936,11 +991,39 @@ function createWorkspaceHost({
     for (const w of workspaces.values()) {
       for (const rec of w.terminals.values()) {
         rec.desktopUnacked = 0
+        clearTimeout(rec.pauseTimer)
+        rec.pauseTimer = null
         if (rec.paused) {
-          try { rec.pty.resume(); rec.paused = false } catch {}
+          rec.paused = false
+          try { rec.pty.resume() } catch {}
         }
       }
     }
+  }
+
+  function resyncSession(workspaceId, sessionId) {
+    const w = workspaces.get(workspaceId)
+    const rec = w?.terminals.get(sessionId)
+    if (!rec) return null
+    rec.desktopUnacked = 0
+    clearTimeout(rec.pauseTimer)
+    rec.pauseTimer = null
+    if (rec.paused) {
+      rec.paused = false
+      try { rec.pty.resume() } catch {}
+    }
+    // Nudge ConPTY with a 1-col bounce so full-screen TUIs (Codex, Claude) redraw cleanly.
+    const cols = rec.cols
+    const rows = rec.rows
+    if (cols > 2) {
+      try { rec.pty.resize(cols - 1, rows) } catch {}
+      setTimeout(() => {
+        if (w.terminals.get(sessionId) === rec && rec.cols === cols && rec.rows === rows) {
+          try { rec.pty.resize(cols, rows) } catch {}
+        }
+      }, 45)
+    }
+    return getSnapshot(workspaceId, sessionId)
   }
 
   function resize(workspaceId, sessionId, cols, rows, clientId = 'desktop', force = false) {
@@ -997,6 +1080,10 @@ function createWorkspaceHost({
     try {
       serialized = rec.serializer.serialize()
     } catch {}
+    // SerializeAddon restores ?1000h/?1002h/?1003h mouse tracking but drops ?1006h (SGR encoding)
+    // and ?1007h (alternate scroll), which breaks mouse-wheel scrolling in Codex/Ratatui over Remote.
+    if (rec.decModes?.has(1006)) serialized += '\x1b[?1006h'
+    if (rec.decModes?.has(1007)) serialized += '\x1b[?1007h'
     return {
       workspace: workspaceId,
       id: sessionId,
@@ -1096,6 +1183,7 @@ function createWorkspaceHost({
     ackOutput,
     resetDesktopBackpressure,
     setDesktopAttached,
+    resyncSession,
     resize,
     claimResize,
     releaseClient,

@@ -406,7 +406,24 @@ function applyPassiveResize(w,id,cols,rows){
   try{term.resize(cols,rows)}catch{}
   finally{w.syncingSize[id]=false}
 }
+function syncTerminalViewport(w,id){
+  const term=w?.terms?.[id], box=w?.boxes?.[id]
+  if(!term||!box||!box.isConnected||!box.clientWidth||!box.clientHeight)return
+  const panMode=!!(window.__KIN_MOBILE_PAN__&&window.innerWidth<900)
+  if(!panMode&&isMyController(w,id)){
+    w.fits[id]?.fit()
+  }else{
+    const dims=w.dims?.[id]
+    if(dims?.cols&&dims?.rows)applyPassiveResize(w,id,dims.cols,dims.rows)
+  }
+  try{
+    term.refresh(0,Math.max(0,term.rows-1))
+    term._core?.viewport?.syncScrollArea?.(true)
+    term._core?.viewport?._sync?.()
+  }catch{}
+}
 window.applyPassiveResize=applyPassiveResize
+window.syncTerminalViewport=syncTerminalViewport
 function installTerminal(workspace,i,box){
     if(workspace.terms[i])return
     workspace.boxes[i]=box
@@ -942,7 +959,7 @@ function sessionMenu(slot){
     return '<div class="sessionRow">'+btn('attach:'+slot+','+id,icon('terminal')+'<span class="sessionName">'+h(sessionName(w,id))+'</span><span class="popStatusTag">'+h(info)+(w.alive[id]?'':' · exited')+'</span>','swap')+
       (visible===-1?btn('end:'+slot+','+id,w.alive[id]?'Stop':'Discard','danger sessionEndBtn'):'')+'</div>'
   }).join('')
-  menu.innerHTML=`<div class="popHead"><strong>${icon('terminal')}<span>Sessions · ${h(w.paneNames[slot]||'Pane')}</span></strong><span class="popStatusTag">${h(sessionName(w,current))}</span></div>`+
+  menu.innerHTML=`<div class="popHead"><strong>${icon('terminal')}<span>Sessions · ${h(w.paneNames[slot]||'Pane')}</span></strong><div class="popHeadActions">${w.alive[current]?btn('resync:'+slot,'Resync','link popMiniBtn','Unfreeze and redraw this terminal pane'):''}<span class="popStatusTag">${h(sessionName(w,current))}</span></div></div>`+
     (available?`<div class="sessionList">${available}</div>`:'')+
     `<form id="newSession" class="sessionNewForm"><div class="sessionNewLabel">Park current &amp; start new</div><div class="sessionNewRow"><select aria-label="New session" name="command">${commandOptions()}</select><button class="cta sessionStartBtn">Start</button></div></form>`
   $('#newSession').onsubmit=event=>{
@@ -1238,6 +1255,10 @@ function resume(w=team,fullscreen=isFullscreen()){
   setFullscreen(fullscreen)
   window.scrollTo(0,0)
   focusPane(w.active)
+  requestAnimationFrame(()=>{
+    if(team!==w||work.hidden)return
+    for(const id of w.slots)syncTerminalViewport(w,id)
+  })
   window.dispatchEvent(new CustomEvent('kin:workspace-resumed', { detail: { workspace: w.id } }))
 }
 function focusPane(i){
@@ -1272,6 +1293,33 @@ function applyZoom(zoom,focusTarget){
   })
   renderPaneQuickSwitch(team)
   focusPane(focusTarget)
+  const activeW=team
+  requestAnimationFrame(()=>{
+    if(team!==activeW||work.hidden)return
+    for(const id of activeW.slots)syncTerminalViewport(activeW,id)
+  })
+}
+async function resyncPane(slot){
+  const w=team
+  if(!w)return
+  const id=w.slots[slot]
+  if(id==null||!w.alive[id])return
+  closeMenu()
+  try{
+    const snap=kin.resync?await kin.resync(w.id,id):await kin.snapshot?.(w.id,id)
+    const term=w.terms[id]
+    if(snap&&term&&teams.get(w.id)===w){
+      if(!isMyController(w,id)&&snap.cols&&snap.rows)applyPassiveResize(w,id,snap.cols,snap.rows)
+      if(snap.data){
+        term.reset()
+        term.write(snap.data,()=>syncTerminalViewport(w,id))
+      }else{
+        syncTerminalViewport(w,id)
+      }
+    }
+    focusPane(slot)
+    toast(`Resynced ${sessionName(w,id)}`)
+  }catch(err){report(err)}
 }
 function maximise(i){
   if(team.slots.length===1)return
@@ -1333,6 +1381,7 @@ async function terminalAction(type,arg,button){
     case 'closePane':return closePane(Number(arg))
     case 'resume':return resume(teams.get(Number(arg)))
     case 'sessions':return sessionMenu(Number(arg))
+    case 'resync':return resyncPane(Number(arg))
     case 'inbox':return openInboxMenu(Number(arg))
     case 'promptMsg':return promptInboxMessage(...arg.split(',').map(Number))
     case 'copyMsg':return copyInboxMessage(...arg.split(',').map(Number))
@@ -1520,9 +1569,20 @@ document.addEventListener('keydown',e=>{
 const receiving=id=>teams.get(id)||(starting?.id===id?starting:null)
 kin.output(({workspace,id,data})=>{
   const w=receiving(workspace)
-  if(w?.terms[id])w.terms[id].write(data,()=>kin.ack(workspace,id,data.length))
-  else if(w?.pending[id])w.pending[id].push(data)
-  else kin.ack(workspace,id,data.length)
+  if(w?.terms[id]){
+    // Only tie ConPTY backpressure to xterm's write callback when the pane is actually visible;
+    // detached workspace tabs or hidden/zoomed panes ack immediately so they never stall ConPTY.
+    const box=w.boxes[id]
+    const visible=w===team&&!work.hidden&&!!box?.isConnected&&!box.closest('article')?.hidden
+    if(visible)w.terms[id].write(data,()=>kin.ack(workspace,id,data.length))
+    else{
+      kin.ack(workspace,id,data.length)
+      w.terms[id].write(data)
+    }
+  }else{
+    kin.ack(workspace,id,data.length)
+    if(w?.pending[id]&&starting===w)w.pending[id].push(data)
+  }
   if(w&&isWorkOutput(w,id,data))markPaneWorking(w,id)
 })
 kin.exit(({workspace,id,exitCode})=>{
@@ -1555,12 +1615,14 @@ function hydrateTerminalSnapshot(w,id){
   kin.snapshot(w.id,id).then(snap=>{
     const term=w.terms[id]
     if(!snap||!term||teams.get(w.id)!==w)return
-    if(window.__KIN_MOBILE_PAN__&&window.innerWidth<900&&snap.cols&&snap.rows){
+    if((!isMyController(w,id)||(window.__KIN_MOBILE_PAN__&&window.innerWidth<900))&&snap.cols&&snap.rows){
       applyPassiveResize(w,id,snap.cols,snap.rows)
     }
     if(snap.data){
       term.reset()
-      term.write(snap.data)
+      term.write(snap.data,()=>syncTerminalViewport(w,id))
+    }else{
+      syncTerminalViewport(w,id)
     }
   }).catch(()=>{})
 }

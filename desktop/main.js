@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, clipboard, session, Tray, Menu, nativeImage, powerSaveBlocker, powerMonitor } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
@@ -360,6 +360,15 @@ function openWindow() {
     send('log:changed')
     send('workspace:state', { reason: 'show', workspace: null, workspaces: host.listWorkspaces() })
   })
+  const syncAttached = () => {
+    const visible = !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
+    host?.setDesktopAttached(visible)
+    if (visible) host?.resetDesktopBackpressure()
+  }
+  powerMonitor.on('lock-screen', () => host?.setDesktopAttached(false))
+  powerMonitor.on('suspend', () => host?.setDesktopAttached(false))
+  powerMonitor.on('unlock-screen', syncAttached)
+  powerMonitor.on('resume', syncAttached)
   if (hidden) host?.setDesktopAttached(false)
   if (!hidden) {
     window.once('ready-to-show', restoreWindow)
@@ -395,6 +404,7 @@ handle('store:import', entries => store.importMissing(entries))
 handle('workspace:list', () => host.listWorkspaces())
 handle('workspace:layout', (workspace, patch) => host.updateLayout(workspace, patch))
 handle('pty:snapshot', (workspace, id) => host.getSnapshot(workspace, id))
+handle('pty:resync', (workspace, id) => host.resyncSession(workspace, id))
 handle('inbox:prompt', (workspace, id, msgId) => host.promptInboxMessage(workspace, id, msgId))
 
 async function buildRemoteStatus() {

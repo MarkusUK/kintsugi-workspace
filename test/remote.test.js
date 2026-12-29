@@ -543,6 +543,58 @@ test('workspace host raises attention on permission prompts, clears on user inpu
   assert.ok(states.some(s => s.reason === 'attention-cleared'))
 })
 
+test('workspace host auto-resumes paused PTY backpressure, preserves SGR mouse mode in snapshots, and resyncs sessions', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'project')
+  fs.mkdirSync(repoDir)
+  const fakePty = createFakePtyFactory()
+  const store = createStore(path.join(dir, 'store.json'))
+  const host = createWorkspaceHost({
+    store,
+    spawnPty: fakePty.spawn,
+    ptyPauseTimeoutMs: 80
+  })
+  t.after(() => host.stopAll())
+
+  const started = host.startWorkspace({ folder: repoDir, team: ['codex'], connected: false, layout: 'single' })
+  const proc = fakePty.spawned[0]
+
+  // 1. SGR mouse encoding (?1006h) & alternate scroll (?1007h) survive getSnapshot()
+  proc.emitData('\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?1007hCodex TUI frame\r\n')
+  await new Promise(r => setTimeout(r, 40))
+  const snapWithSgr = host.getSnapshot(started.workspace, 0)
+  assert.match(snapWithSgr.data, /\x1b\[\?1006h/)
+  assert.match(snapWithSgr.data, /\x1b\[\?1007h/)
+
+  // Disabling ?1006l/?1007l stops appending them on future snapshots
+  proc.emitData('\x1b[?1006l\x1b[?1007l')
+  await new Promise(r => setTimeout(r, 40))
+  const snapWithoutSgr = host.getSnapshot(started.workspace, 0)
+  assert.doesNotMatch(snapWithoutSgr.data, /\x1b\[\?1006h/)
+  assert.doesNotMatch(snapWithoutSgr.data, /\x1b\[\?1007h/)
+
+  // 2. Backpressure pause auto-resumes via watchdog if Desktop never acks (prevents frozen panes)
+  proc.emitData('x'.repeat(270 * 1024))
+  await new Promise(r => setTimeout(r, 25))
+  assert.equal(proc.paused, true)
+  await new Promise(r => setTimeout(r, 110))
+  assert.equal(proc.paused, false)
+
+  // 3. resyncSession immediately unpauses PTY and triggers a 1-col redraw bounce
+  proc.emitData('y'.repeat(270 * 1024))
+  await new Promise(r => setTimeout(r, 25))
+  assert.equal(proc.paused, true)
+  const resizesBefore = proc.resizes.length
+  const resyncSnap = host.resyncSession(started.workspace, 0)
+  assert.equal(proc.paused, false)
+  assert.ok(resyncSnap && typeof resyncSnap.data === 'string')
+  await new Promise(r => setTimeout(r, 80))
+  const newResizes = proc.resizes.slice(resizesBefore)
+  assert.equal(newResizes.length, 2)
+  assert.equal(newResizes[0].cols, 99)
+  assert.equal(newResizes[1].cols, 100)
+})
+
 function initTempGitRepo(repoDir) {
   fs.mkdirSync(repoDir, { recursive: true })
   const git = args => execFileSync('git', args, { cwd: repoDir, stdio: 'pipe', windowsHide: true })
@@ -689,6 +741,16 @@ test('remote git endpoints, image upload, and last-session snapshot persist clea
   assert.equal(diffRes.status, 200)
   const diffBody = await diffRes.json()
   assert.match(diffBody.diff, /\+const mode = "new"/)
+
+  const resyncRes = await fetch(baseUrl + '/api/workspaces/session/resync', {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspace: started.workspace, id: 0 })
+  })
+  assert.equal(resyncRes.status, 200)
+  const resyncBody = await resyncRes.json()
+  assert.equal(resyncBody.workspace, started.workspace)
+  assert.equal(resyncBody.id, 0)
 
   const uploadRes = await fetch(baseUrl + '/api/attachments/upload', {
     method: 'POST',

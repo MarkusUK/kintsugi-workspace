@@ -498,12 +498,16 @@
     const w = teams.get(snap.workspace)
     const term = w?.terms[snap.id]
     if (!term) return
-    if (panMode && isPhone() && snap.cols && snap.rows) {
+    const mine = window.kinRemote?.clientId || ''
+    const isOwner = snap.controllerId && snap.controllerId === mine
+    if ((!isOwner || (panMode && isPhone())) && snap.cols && snap.rows) {
       window.applyPassiveResize?.(w, snap.id, snap.cols, snap.rows)
     }
     if (typeof snap.data === 'string' && snap.data.length) {
       term.reset()
-      term.write(snap.data)
+      term.write(snap.data, () => window.syncTerminalViewport?.(w, snap.id))
+    } else {
+      window.syncTerminalViewport?.(w, snap.id)
     }
   })
 

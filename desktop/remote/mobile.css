@@ -54,10 +54,10 @@
   background: #3a1d15;
   border-color: #ff865c;
   color: #ffd8c7;
-  animation: attentionTabFlash 1.25s ease-in-out infinite;
+  animation: attentionTabFlash 1.8s ease-in-out infinite;
 }
 .remoteClient .workspaceTab.active.needsAttention {
-  animation: attentionTabActiveGlow 1.5s ease-in-out infinite;
+  animation: none;
   box-shadow: inset 0 -2px #ff865c;
 }
 .remoteClient #voiceDock,

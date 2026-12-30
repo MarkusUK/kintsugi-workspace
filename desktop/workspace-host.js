@@ -28,8 +28,9 @@ const sessionLabel = (w, id) => (w.providers[id] || 'Session') + ' · ' + (id + 
 const isAgentProvider = name => !/^(PowerShell|Command Prompt|PowerShell 7)$/i.test(name || '')
 const hasTools = (w, id) => !!(w.connected && /^(codex(?: · .*)?|claude|agy)$/.test(w.providers[id] || ''))
 const BOX_DRAWING_RE = /[│┃╭╮╰╯─━┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬]/g
-const NUMBERED_OPTION_RE = /^\s*(?:[❯›>•▸*]\s*)?(\d+)[\.\)]\s+\S/
-const SELECTED_OPTION_RE = /^\s*[❯›>•▸]\s*(?:\d+[\.\)]\s+)?\S/
+const NUMBERED_OPTION_RE = /^\s*(?:[❯›▸*]\s*)?(\d+)[\.\)]\s+\S/
+const SELECTED_NUMBERED_OPTION_RE = /^\s*[❯›▸]\s*\d+[\.\)]\s+\S/
+const CHECKBOX_OPTION_RE = /^\s*(?:[❯›▸]\s*)?\[[ xX✓]\]\s+\S/
 
 function getScreenTailLines(headless, maxLines = 16) {
   const buf = headless?.buffer?.active
@@ -52,7 +53,7 @@ function cleanPromptLine(line) {
 
 function summarizePromptLine(lines, fallback) {
   const isFooter = s => /^(?:press\s+)?enter to\b|^esc(?:ape)? to\b|^↑\/?↓/i.test(s)
-  const isOption = s => NUMBERED_OPTION_RE.test(s) || SELECTED_OPTION_RE.test(s)
+  const isOption = s => NUMBERED_OPTION_RE.test(s) || SELECTED_NUMBERED_OPTION_RE.test(s) || CHECKBOX_OPTION_RE.test(s)
   for (let i = lines.length - 1; i >= 0; i--) {
     const cleaned = cleanPromptLine(lines[i])
     if (!cleaned || cleaned.length < 6 || isFooter(cleaned) || isOption(cleaned)) continue
@@ -75,61 +76,68 @@ function detectInputRequest(rawLines) {
   const text = lines.join('\n')
   const tailLines = lines.slice(-6)
   const tailText = tailLines.join('\n')
-  const lastTwo = lines.slice(-2).join('\n')
+  const bottomLine = lines[lines.length - 1] || ''
 
-  const hasEnterHint = /\b(?:press\s+)?enter to (?:confirm|select|submit|choose|continue|proceed|approve)\b/i.test(text)
+  // Strict modal footers: deliberately exclude "Enter to submit/send" and "Esc to interrupt"
+  // which appear on normal idle chat input bars (e.g. agy, claude, codex).
+  const hasEnterConfirm = /\b(?:press\s+)?enter to (?:confirm|select|choose|approve)\b/i.test(text)
   const hasEscCancel = /\besc(?:ape)? to (?:cancel|deny|reject|dismiss|abort)\b/i.test(text)
   const hasNavHint = /\b(?:↑\/?↓|up\/down|arrow keys)\s+to\s+(?:navigate|select|move|choose)\b/i.test(text)
-  const hasInteractiveFooter = hasEnterHint || hasEscCancel || hasNavHint
+  const hasSpaceSelect = /\bspace to (?:select|toggle)\b/i.test(text)
+  const hasChoiceFooter = hasEnterConfirm || hasNavHint || hasSpaceSelect
+  const hasModalFooter = hasChoiceFooter || hasEscCancel
 
   const numberedNums = new Set()
-  let hasSelectedOption = false
+  let hasSelectedNumbered = false
+  let hasCheckbox = false
   for (const l of lines) {
     const numMatch = l.match(NUMBERED_OPTION_RE)
     if (numMatch) numberedNums.add(Number(numMatch[1]))
-    if (SELECTED_OPTION_RE.test(l)) hasSelectedOption = true
+    if (SELECTED_NUMBERED_OPTION_RE.test(l)) hasSelectedNumbered = true
+    if (CHECKBOX_OPTION_RE.test(l)) hasCheckbox = true
   }
   const hasNumberedMenu = numberedNums.has(1) && numberedNums.has(2)
+  const hasSelectableList = hasSelectedNumbered || hasCheckbox || (hasNumberedMenu && hasModalFooter)
 
-  // 1. Permission / execution approval prompts (Claude Code, Codex, Antigravity, Gemini CLI)
+  // 1. Permission / execution approval modals (Claude Code, Codex, Antigravity, Gemini CLI)
+  const hasAgentApprovalOptionLine =
+    /^\s*(?:[❯›▸]\s*)?(?:\d+[\.\)]\s+)?yes,\s*(?:allow|proceed|and don['’]t ask again|and bypass permissions|manually approve|clear context|always allow)\b/im.test(text) ||
+    /^\s*(?:[❯›▸]\s*)?(?:\d+[\.\)]\s+)?no,\s*and tell (?:codex|claude|gemini|antigravity|agy) what to do differently\b/im.test(text) ||
+    (/^\s*(?:[❯›▸]\s*)?(?:\d+[\.\)]\s+)?(?:allow (?:once|for this session|always)|always allow|approve (?:once|for session))\b/im.test(text) &&
+      /\b(?:deny|reject|cancel|don['’]t allow|esc(?:ape)? to (?:cancel|deny|reject)|^\s*(?:\d+[\.\)]\s+)?no\b)/im.test(text))
+
   const hasExplicitApprovalQ =
     /\bdo you want to (?:proceed|make this edit|create|run|overwrite|delete|allow|continue)\b/i.test(text) ||
+    /\bdo you trust the files in this folder\?/i.test(text) ||
     /\bwould you like to (?:run the following|make the following|proceed|allow|approve|continue|apply)\b/i.test(text) ||
     /\b(?:run this command|apply this change|allow execution|allow network access|run outside (?:the )?sandbox)\s*\?/i.test(text) ||
     /\b(?:permission|approval)\s+required\b/i.test(tailText) ||
     /\bneeds your (?:permission|approval)\b/i.test(tailText)
 
-  const hasAgentApprovalOptions =
-    /\byes,\s*(?:allow|proceed|and don['’]t ask again|and bypass permissions|manually approve|clear context|always allow)\b/i.test(text) ||
-    /\bno,\s*and tell (?:codex|claude|gemini|antigravity|agy) what to do differently\b/i.test(text) ||
-    (/\ballow (?:once|for this session|always)\b/i.test(text) && /\b(?:deny|reject|cancel|don['’]t allow|esc(?:ape)? to|enter to|no\b)/i.test(text)) ||
-    (/\b(?:approve|allow)\s+(?:this\s+)?(?:command|tool|edit|patch|change|action|execution|request|access)\b/i.test(text) && (hasInteractiveFooter || hasNumberedMenu || hasSelectedOption))
-
-  if (hasExplicitApprovalQ || hasAgentApprovalOptions) {
+  if (hasAgentApprovalOptionLine || (hasExplicitApprovalQ && hasSelectableList)) {
     return {
       reason: 'permission',
       summary: summarizePromptLine(lines, 'Permission or approval requested')
     }
   }
 
-  // 2. Interactive choice / multiple-choice selectors
-  const hasChoiceChrome =
-    /\b(?:space to (?:select|toggle)|type (?:something|your own answer)|submit answers?|ready to code\?)\b/i.test(text)
-  if ((hasInteractiveFooter && (hasNumberedMenu || hasSelectedOption || hasChoiceChrome)) ||
-      (hasNumberedMenu && hasSelectedOption && /\?\s*$/m.test(text))) {
+  // 2. Interactive choice / multiple-choice modals (never bare Markdown lists or idle prompts)
+  const hasModalPromptChrome =
+    hasChoiceFooter ||
+    (hasEscCancel && (hasSelectedNumbered || hasCheckbox)) ||
+    /\b(?:type your own answer|submit answers?|ready to code\?)\b/i.test(text)
+  if (hasModalPromptChrome && (hasSelectedNumbered || hasCheckbox || (hasNumberedMenu && hasChoiceFooter))) {
     return {
       reason: 'choice',
       summary: summarizePromptLine(lines, 'Waiting for you to choose an option')
     }
   }
 
-  // 3. Direct user input / yes-no CLI confirmation at the bottom of the screen
-  if (/\bwaiting for (?:your )?(?:input|approval|confirmation|permission|response|answer)\b/i.test(tailText) ||
-      /\bneeds your input\b/i.test(tailText) ||
-      /(?:^|\s)(?:\[y\/n\]|\(y\/n\)|\[yes\/no\]|\(yes\/no\))\s*[:?]?\s*$/im.test(lastTwo)) {
+  // 3. Direct CLI yes/no confirmation on the bottom-most non-empty line
+  if (/(?:^|\s)(?:\[y\/n\]|\(y\/n\)|\[yes\/no\]|\(yes\/no\))\s*[:?]?\s*$/i.test(bottomLine)) {
     return {
       reason: 'input',
-      summary: summarizePromptLine(tailLines, 'Waiting for your input')
+      summary: summarizePromptLine([bottomLine], 'Waiting for your confirmation')
     }
   }
 
@@ -139,13 +147,13 @@ function detectInputRequest(rawLines) {
 function classifyOscAttention(message) {
   const clean = String(message || '').replace(/\s+/g, ' ').trim()
   if (!clean) return null
-  if (/\b(?:permission|approval|approve|allow|confirm|confirmation|authorize|sandbox)\b/i.test(clean)) {
+  if (/\b(?:permission|approval|approve|confirmation|authorize|sandbox)\b/i.test(clean)) {
     return { reason: 'permission', summary: clean.slice(0, 120) }
   }
-  if (/\b(?:choose|select|option|question)\b/i.test(clean)) {
+  if (/\b(?:choose an option|select an option|multiple choice|needs your choice|answer a question)\b/i.test(clean)) {
     return { reason: 'choice', summary: clean.slice(0, 120) }
   }
-  if (/\b(?:input|waiting for (?:user|you|response)|action required|needs your)\b/i.test(clean)) {
+  if (/\b(?:waiting for (?:user|you|your|input|approval|confirmation|response)|action required|input required|needs your (?:input|attention|response))\b/i.test(clean)) {
     return { reason: 'input', summary: clean.slice(0, 120) }
   }
   return null
@@ -188,7 +196,7 @@ function createWorkspaceHost({
   idleQuietMs = 4500,
   minWorkMs = 6000,
   minWorkBytes = 320,
-  attentionQuietMs = 750,
+  attentionQuietMs = 1100,
   ptyPauseTimeoutMs = PTY_PAUSE_TIMEOUT_MS
 } = {}) {
   const emitter = new EventEmitter()

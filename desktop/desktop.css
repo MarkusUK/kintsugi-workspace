@@ -382,11 +382,11 @@ dialog .row input{margin:7px 0}
 .workspaceTab.working .tabDot.live{background:#f4c56a;animation:tabPulse 1.5s ease-in-out infinite}
 .workspaceTab.needsAttention{
   border-color:#ff865c;color:#ffd8c7;background:#3a1d15;
-  animation:attentionTabFlash 1.25s ease-in-out infinite
+  animation:attentionTabFlash 1.8s ease-in-out infinite
 }
 .workspaceTab.needsAttention:hover{background:#472318;border-color:#ffa07d;color:#fff0e8}
 .workspaceTab.needsAttention.active{
-  animation:attentionTabActiveGlow 1.5s ease-in-out infinite;
+  animation:none;
   box-shadow:inset 0 -2px #ff865c
 }
 .workspaceTab.needsAttention .tabDot.live{background:#ff7d57;animation:attentionDotPulse 1.1s ease-in-out infinite}
@@ -515,8 +515,7 @@ html:not(:has(dialog[open])) .immersive:not(.peek) .bar:not(:hover):not(:focus-w
 .active .strip{background:linear-gradient(90deg,#3b301d,#211e19);box-shadow:inset 0 1px var(--accent)}
 article.needsAttention .strip{
   background:linear-gradient(90deg,#442116,#261a16);
-  box-shadow:inset 0 2px #ff865c;
-  animation:attentionTabActiveGlow 1.35s ease-in-out infinite
+  box-shadow:inset 0 2px #ff865c
 }
 .strip .state.isAttention{
   display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;

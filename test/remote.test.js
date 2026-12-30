@@ -463,11 +463,32 @@ test('detectInputRequest identifies Claude, Codex, and choice prompts without fa
   ])
   assert.equal(ynPrompt?.reason, 'input')
 
-  // Normal status bars and agent prose must NOT false-positive
+  const agyPerm = detectInputRequest([
+    'Allow execution of: npm test',
+    '❯ 1. Allow once',
+    '  2. Always allow',
+    '  3. Deny',
+    'Enter to confirm · Esc to cancel'
+  ])
+  assert.equal(agyPerm?.reason, 'permission')
+
+  // Normal status bars, AGY idle input box, and resumed transcripts with numbered lists/bullets/questions must NOT false-positive
   assert.equal(detectInputRequest([
     'I updated the middleware to allow CORS requests and proceed cleanly.',
     '❯ ',
     '? for shortcuts · esc to interrupt · 64% context left'
+  ]), null)
+
+  assert.equal(detectInputRequest([
+    'Done — here are the next steps:',
+    '1. Quit Kintsugi from the tray',
+    '2. Relaunch and refresh Remote',
+    '• Branch is clean on main',
+    'Would you like to proceed with bumping to 0.3.4?',
+    '╭────────────────────────────────────────╮',
+    '│ ❯ Ask Antigravity anything...          │',
+    '╰────────────────────────────────────────╯',
+    'Gemini Neon • High • Enter to submit • ? for shortcuts'
   ]), null)
 
   assert.equal(classifyOscAttention('Claude needs your permission to run Bash')?.reason, 'permission')

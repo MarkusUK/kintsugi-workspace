@@ -22,6 +22,8 @@ const MIME = {
 }
 
 const WS_MAX_BUFFERED = 512 * 1024
+const MAX_CLIPBOARD_SYNC_CHARS = 512 * 1024
+const FOCUS_SEQ_RE = /^(?:\x1b\[[IO])+$/
 
 function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -111,13 +113,30 @@ function sendStaticFile(res, filePath, cacheControl = 'no-cache') {
   })
 }
 
-function createRemoteServer({ host, store, auth, log, github, whisper = null, appVersion = '0.0.0', desktopDir = __dirname, onClientsChanged = () => {} }) {
+function createRemoteServer({
+  host,
+  store,
+  auth,
+  log,
+  github,
+  whisper = null,
+  readHostClipboard = null,
+  clipboardPollMs = 300,
+  clipboardWindowMs = 8000,
+  appVersion = '0.0.0',
+  desktopDir = __dirname,
+  onClientsChanged = () => {}
+}) {
   const rootDir = path.resolve(desktopDir, '..')
   const remoteDir = path.join(desktopDir, 'remote')
   let server = null
   let wss = null
   let listeningPort = null
   let heartbeatTimer = null
+  let clipWatchTimer = null
+  let clipWatchUntil = 0
+  let clipWatchClientId = ''
+  let clipBaseline = ''
   const clients = new Map() // ws -> { clientId, device, alive, staleSessions: Set }
 
   const staticRoutes = new Map([
@@ -158,6 +177,71 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     '/design/concepts/style.css',
     '/desktop/desktop.css'
   ])
+
+  function sendToClientId(targetClientId, payload) {
+    if (!targetClientId) return false
+    for (const [ws, info] of clients) {
+      if (info.clientId === targetClientId && ws.readyState === 1) {
+        sendWs(ws, payload)
+        return true
+      }
+    }
+    return false
+  }
+
+  function safeReadHostClipboard() {
+    if (typeof readHostClipboard !== 'function') return ''
+    try {
+      const text = readHostClipboard()
+      return typeof text === 'string' ? text : ''
+    } catch {
+      return ''
+    }
+  }
+
+  function stopHostClipboardWatch() {
+    if (clipWatchTimer) {
+      clearInterval(clipWatchTimer)
+      clipWatchTimer = null
+    }
+    clipWatchUntil = 0
+    clipWatchClientId = ''
+  }
+
+  function armHostClipboardWatch(targetClientId, inputData = '') {
+    if (typeof readHostClipboard !== 'function' || !targetClientId) return
+    if (typeof inputData === 'string' && FOCUS_SEQ_RE.test(inputData)) return
+    if (!clipWatchTimer) {
+      clipBaseline = safeReadHostClipboard()
+    }
+    clipWatchClientId = targetClientId
+    clipWatchUntil = Date.now() + clipboardWindowMs
+    if (clipWatchTimer) return
+    clipWatchTimer = setInterval(() => {
+      if (Date.now() > clipWatchUntil || !clipWatchClientId) {
+        stopHostClipboardWatch()
+        return
+      }
+      let targetOnline = false
+      for (const [ws, info] of clients) {
+        if (info.clientId === clipWatchClientId && ws.readyState === 1) {
+          targetOnline = true
+          break
+        }
+      }
+      if (!targetOnline) {
+        stopHostClipboardWatch()
+        return
+      }
+      const current = safeReadHostClipboard()
+      if (!current || current === clipBaseline) return
+      clipBaseline = current
+      if (current.length <= MAX_CLIPBOARD_SYNC_CHARS) {
+        sendToClientId(clipWatchClientId, { type: 'clipboard:copy', text: current, source: 'host' })
+      }
+    }, Math.max(50, clipboardPollMs))
+    clipWatchTimer.unref?.()
+  }
 
   function sendWs(ws, payload) {
     if (ws.readyState !== 1) return
@@ -636,7 +720,9 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
         if (typeof body.data !== 'string' || body.data.length > 256 * 1024) {
           return sendJson(res, 400, { error: 'Invalid input payload' })
         }
-        const ok = host.writeInput(Number(body.workspace), Number(body.id), body.data, body.clientId || ('remote:' + device.id))
+        const senderId = body.clientId || ('remote:' + device.id)
+        armHostClipboardWatch(senderId, body.data)
+        const ok = host.writeInput(Number(body.workspace), Number(body.id), body.data, senderId)
         return sendJson(res, 200, { ok })
       }
 
@@ -719,6 +805,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
           }
           case 'pty:input':
             if (typeof msg.data === 'string' && msg.data.length <= 256 * 1024) {
+              armHostClipboardWatch(clientId, msg.data)
               host.writeInput(Number(msg.workspace), Number(msg.id), msg.data, clientId)
             }
             break
@@ -830,6 +917,7 @@ function createRemoteServer({ host, store, auth, log, github, whisper = null, ap
     heartbeatTimer = null
     clearTimeout(staleDrainTimer)
     staleDrainTimer = null
+    stopHostClipboardWatch()
     host.off('pty:data', onPtyData)
     host.off('pty:exit', onPtyExit)
     host.off('pty:resized', onPtyResized)

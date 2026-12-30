@@ -837,3 +837,85 @@ test('remote git endpoints, image upload, and last-session snapshot persist clea
   assert.equal(logoutRes.status, 200)
   assert.equal(auth.verifyToken(redeemed.token), null)
 })
+
+test('remote server syncs host clipboard changes only to the active remote client during input window', async t => {
+  const dir = tempDir(t)
+  const repoDir = path.join(dir, 'repo')
+  fs.mkdirSync(repoDir)
+  let hostClip = 'initial-pc-secret'
+  const fakePty = createFakePtyFactory()
+  const store = createStore(path.join(dir, 'store.json'))
+  const auth = createRemoteAuth(path.join(dir, 'auth.json'))
+  const host = createWorkspaceHost({ store, spawnPty: fakePty.spawn })
+  const remote = createRemoteServer({
+    host,
+    store,
+    auth,
+    log: { snapshot: async () => ({ entries: [], repos: [], settings: {} }), change: async () => ({ ok: true }) },
+    github: { projectOrigin: async () => null, publicIssues: async () => ({ issues: [] }) },
+    readHostClipboard: () => hostClip,
+    clipboardPollMs: 50,
+    clipboardWindowMs: 220,
+    appVersion: '0.3.5-test'
+  })
+  const { address: baseUrl } = await remote.start(0)
+  t.after(async () => {
+    host.stopAll()
+    await remote.stop()
+  })
+
+  const started = host.startWorkspace({ folder: repoDir, team: ['codex'], connected: false, layout: 'single' })
+
+  async function openClient(name) {
+    const p = auth.createPairing()
+    const pairRes = await fetch(baseUrl + '/api/remote/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: p.token, name })
+    })
+    const cookie = pairRes.headers.get('set-cookie').split(';')[0]
+    const ws = new WebSocket(baseUrl.replace('http:', 'ws:') + '/ws', { headers: { Cookie: cookie } })
+    const msgs = []
+    ws.on('message', raw => { try { msgs.push(JSON.parse(String(raw))) } catch {} })
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve)
+      ws.once('error', reject)
+    })
+    await new Promise(r => setTimeout(r, 40))
+    t.after(() => { try { ws.close() } catch {} })
+    return { ws, msgs }
+  }
+
+  const laptop = await openClient('Laptop')
+  const phone = await openClient('Phone')
+
+  // Unrelated host clipboard change before any remote input is NOT synced
+  hostClip = 'private-pc-password'
+  await new Promise(r => setTimeout(r, 90))
+  assert.equal(laptop.msgs.some(m => m.type === 'clipboard:copy'), false)
+
+  // Focus-only sequence does NOT arm clipboard sync
+  laptop.ws.send(JSON.stringify({ type: 'pty:input', workspace: started.workspace, id: 0, data: '\x1b[I' }))
+  await new Promise(r => setTimeout(r, 30))
+  hostClip = 'still-private'
+  await new Promise(r => setTimeout(r, 90))
+  assert.equal(laptop.msgs.some(m => m.type === 'clipboard:copy'), false)
+
+  // Real remote input arms the scoped watch and pushes new clipboard text ONLY to laptop
+  laptop.ws.send(JSON.stringify({ type: 'pty:input', workspace: started.workspace, id: 0, data: '/copy\r' }))
+  await new Promise(r => setTimeout(r, 30))
+  hostClip = 'copied from codex tui'
+  await new Promise(r => setTimeout(r, 120))
+
+  const laptopClips = laptop.msgs.filter(m => m.type === 'clipboard:copy')
+  const phoneClips = phone.msgs.filter(m => m.type === 'clipboard:copy')
+  assert.equal(laptopClips.length, 1)
+  assert.equal(laptopClips[0].text, 'copied from codex tui')
+  assert.equal(phoneClips.length, 0)
+
+  // After the window expires, further PC clipboard changes are NOT pushed
+  await new Promise(r => setTimeout(r, 260))
+  hostClip = 'after-window-secret'
+  await new Promise(r => setTimeout(r, 90))
+  assert.equal(laptop.msgs.filter(m => m.type === 'clipboard:copy').length, 1)
+})

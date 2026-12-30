@@ -457,6 +457,21 @@ function installTerminal(workspace,i,box){
       refreshBranches(workspace)
       return true
     })
+    term.parser.registerOscHandler(52,value=>{
+      const sep=value.indexOf(';')
+      if(sep===-1)return false
+      const payload=value.slice(sep+1).trim()
+      // Never allow a terminal process to query/read clipboard via '?'
+      if(!payload||payload==='?'||payload.length>700000)return true
+      try{
+        const bin=atob(payload)
+        const bytes=new Uint8Array(bin.length)
+        for(let k=0;k<bin.length;k++)bytes[k]=bin.charCodeAt(k)
+        const text=new TextDecoder('utf-8').decode(bytes)
+        if(text)kin.copy(text,{fromTerminal:true})
+      }catch{}
+      return true
+    })
     workspace.terms[i]=term
     workspace.fits[i]=fit
     term.onResize(({cols,rows})=>{
@@ -505,8 +520,14 @@ function installTerminal(workspace,i,box){
         if(e.type==='keydown')term.input(escapeKey,true)
         return false
       }
-      if(e.ctrlKey&&e.key.toLowerCase()==='c'&&(term.hasSelection()||e.shiftKey)){
-        if(e.type==='keydown'&&term.hasSelection())kin.copy(term.getSelection())
+      if(((e.ctrlKey&&!e.altKey&&!e.metaKey&&(term.hasSelection()||e.shiftKey))||
+          (e.metaKey&&!e.ctrlKey&&!e.altKey&&term.hasSelection()))&&e.key.toLowerCase()==='c'){
+        if(e.type==='keydown'&&term.hasSelection()){
+          const sel=term.getSelection()
+          Promise.resolve(kin.copy(sel)).then(ok=>{
+            if(window.__KIN_REMOTE__&&ok!==false)toast('Copied to clipboard')
+          }).catch(()=>{})
+        }
         e.preventDefault()
         return false
       }

@@ -156,6 +156,7 @@ function initHostServices() {
     log,
     github,
     whisper,
+    readHostClipboard: () => clipboard.readText(),
     appVersion: app.getVersion(),
     desktopDir: __dirname,
     onClientsChanged: () => send('remote:changed')

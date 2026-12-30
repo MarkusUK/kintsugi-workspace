@@ -27,6 +27,82 @@ if ('serviceWorker' in navigator) {
   let pingTimer = null
   let pongTimer = null
   let deviceInfo = null
+  let lastCopiedText = ''
+  let lastCopiedAt = 0
+  let clipBarTimer = null
+
+  async function copyToLocalClipboard(text) {
+    if (typeof text !== 'string' || !text.length) return false
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text)
+        return true
+      } catch {}
+    }
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
+      document.body.append(ta)
+      ta.focus()
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return !!ok
+    } catch {
+      return false
+    }
+  }
+
+  function dismissClipboardBar() {
+    clearTimeout(clipBarTimer)
+    clipBarTimer = null
+    const bar = document.getElementById('remoteClipboardBar')
+    if (bar) bar.hidden = true
+  }
+
+  function showClipboardFallbackBar(text) {
+    if (!document.body || !text) return
+    let bar = document.getElementById('remoteClipboardBar')
+    if (!bar) {
+      bar = document.createElement('div')
+      bar.id = 'remoteClipboardBar'
+      bar.setAttribute('role', 'status')
+      document.body.append(bar)
+    }
+    const preview = text.replace(/\s+/g, ' ').trim().slice(0, 72)
+    const esc = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    bar.innerHTML =
+      `<span class="rcbText"><strong>Copied on PC</strong><span>${esc(preview)}${text.length > 72 ? '…' : ''}</span></span>` +
+      `<button type="button" class="cta rcbCopyBtn">Copy here</button>` +
+      `<button type="button" class="tool rcbCloseBtn" aria-label="Dismiss">×</button>`
+    bar.hidden = false
+    bar.querySelector('.rcbCopyBtn').onclick = async () => {
+      const ok = await copyToLocalClipboard(text)
+      dismissClipboardBar()
+      emit('app:toast', ok ? 'Copied to this device' : 'Could not access clipboard')
+    }
+    bar.querySelector('.rcbCloseBtn').onclick = dismissClipboardBar
+    clearTimeout(clipBarTimer)
+    clipBarTimer = setTimeout(dismissClipboardBar, 12000)
+  }
+
+  async function receiveTerminalClipboard(text) {
+    if (typeof text !== 'string' || !text.length) return false
+    const now = Date.now()
+    if (text === lastCopiedText && now - lastCopiedAt < 2000) return true
+    lastCopiedText = text
+    lastCopiedAt = now
+    const ok = await copyToLocalClipboard(text)
+    if (ok) {
+      dismissClipboardBar()
+      emit('app:toast', 'Copied to this device')
+      return true
+    }
+    showClipboardFallbackBar(text)
+    return false
+  }
   let remoteHostInfo = {
     label: 'Remote PC',
     accent: 'jade',
@@ -336,6 +412,11 @@ if ('serviceWorker' in navigator) {
         case 'agent:alert':
           emit('agent:alert', msg.alert)
           break
+        case 'clipboard:copy':
+          if (typeof msg.text === 'string' && msg.text.length) {
+            receiveTerminalClipboard(msg.text)
+          }
+          break
       }
     })
 
@@ -502,9 +583,12 @@ if ('serviceWorker' in navigator) {
     directory: () => {},
     resolveFolder: async folder => (await api('/api/resolveFolder', 'POST', { folder })).cwd,
     folder: () => openRemoteFolderBrowser(),
-    copy: async text => {
-      if (typeof text !== 'string') return
-      try { await navigator.clipboard.writeText(text) } catch {}
+    copy: async (text, opts = null) => {
+      if (typeof text !== 'string') return false
+      if (opts?.fromTerminal) return receiveTerminalClipboard(text)
+      lastCopiedText = text
+      lastCopiedAt = Date.now()
+      return copyToLocalClipboard(text)
     },
     paste: async () => {
       try { return await navigator.clipboard.readText() } catch { return '' }
